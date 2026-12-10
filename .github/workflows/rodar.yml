@@ -1,4 +1,4 @@
-name: Ler Imagens e Gerar Relatorio
+name: Gerar Relatorio Word com IA
 
 on:
   push:
@@ -12,19 +12,19 @@ jobs:
       - name: Baixar arquivos do repositorio
         uses: actions/checkout@v4
 
-      - name: Instalar leitor de texto (Tesseract) e Python
+      - name: Instalar bibliotecas Python (Gemini e Word)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-por
-          pip install pytesseract pillow
+          pip install google-genai docxtpl pillow
 
-      - name: Rodar o script Python
+      - name: Rodar o script Python com IA
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python analisar.py
 
-      - name: Salvar o relatorio no GitHub
+      - name: Salvar o relatorio Word no GitHub
         run: |
           git config user.name "GitHub Actions"
           git config user.email "actions@github.com"
-          git add relatorio.md
-          git commit -m "Atualiza relatorio automatico" || exit 0
+          git add Relatorio_Final.docx
+          git commit -m "Gera relatorio Word automatico" || exit 0
           git push
