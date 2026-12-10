@@ -2,6 +2,7 @@ import io
 import os
 import re
 import glob
+import base64
 from datetime import date
 from copy import deepcopy
 import streamlit as st
@@ -26,34 +27,96 @@ def classificar_temperatura(t_med, t_ref):
     else:
         return delta, "Aprovado", "C6EFCE"
 
-def achar_imagem(prefixo):
+def obter_logo_voltalia():
     for arq in glob.glob("*.*"):
-        if arq.lower().startswith(prefixo.lower()) and arq.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-            return arq
+        if any(k in arq.lower() for k in ("logo", "icone", "voltalia")) and arq.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            with open(arq, "rb") as f:
+                return f.read()
+    if os.path.exists("Relatório padrão.docx"):
+        doc_tmp = Document("Relatório padrão.docx")
+        candidatos = []
+        for part in doc_tmp.part.related_parts.values():
+            if "image" in getattr(part, "content_type", ""):
+                try:
+                    im = Image.open(io.BytesIO(part.blob))
+                    w, h = im.size
+                    if w > 120 and h > 40 and (w / float(h)) < 6.0:
+                        candidatos.append((w * h, part.blob))
+                except Exception:
+                    pass
+        if candidatos:
+            candidatos.sort(key=lambda x: x[0])
+            return candidatos[0][1]
     return None
 
-arq_icone = achar_imagem("icone") or achar_imagem("logo")
-arq_logo = achar_imagem("logo") or achar_imagem("icone")
+logo_bytes = obter_logo_voltalia()
+st.set_page_config(page_title="Voltalia O&M • Análise Termográfica", page_icon=io.BytesIO(logo_bytes) if logo_bytes else "⚡", layout="wide")
 
-st.set_page_config(page_title="Gerador de Relatório Termográfico — Voltalia", page_icon=arq_icone if arq_icone else "🌡️", layout="wide")
+b64_logo = base64.b64encode(logo_bytes).decode() if logo_bytes else ""
+bg_css = f"""
+[data-testid="stAppViewContainer"]::before {{
+    content: "";
+    position: fixed;
+    top: 55%; left: 50%;
+    width: 520px; height: 240px;
+    transform: translate(-50%, -50%);
+    background-image: url("data:image/png;base64,{b64_logo}");
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: contain;
+    opacity: 0.06;
+    pointer-events: none;
+    z-index: 0;
+}}
+""" if b64_logo else ""
 
-st.markdown("""
+st.markdown(f"""
 <style>
-    .stButton > button[kind="primary"] { background-color: #0B2545; border-color: #0B2545; color: white; }
-    .stButton > button[kind="primary"]:hover { background-color: #00A896; border-color: #00A896; color: white; }
-    .faixa-voltalia { height: 6px; background: linear-gradient(90deg, #0B2545 0%, #00A896 50%, #8AC926 100%); border-radius: 3px; margin-bottom: 18px; }
+    {bg_css}
+    [data-testid="stAppViewContainer"] {{ background-color: #F4F7FA; }}
+    .header-voltalia {{
+        background: linear-gradient(135deg, #00205B 0%, #00338D 100%);
+        padding: 20px 28px;
+        border-radius: 12px;
+        border-bottom: 5px solid #00A9E0;
+        box-shadow: 0 4px 14px rgba(0, 32, 91, 0.15);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 20px;
+    }}
+    .header-voltalia h1 {{ color: #FFFFFF; font-size: 1.65rem; margin: 0; font-weight: 700; letter-spacing: 0.3px; }}
+    .header-voltalia p {{ color: #84BD00; font-size: 0.92rem; margin: 4px 0 0 0; font-weight: 600; }}
+    .badge-norma {{ background: rgba(255,255,255,0.12); color: #E0F2FE; padding: 6px 14px; border-radius: 20px; font-size: 0.82rem; border: 1px solid rgba(0,169,224,0.4); }}
+    .stButton > button[kind="primary"] {{
+        background: linear-gradient(90deg, #00205B 0%, #0055B8 100%);
+        border: none;
+        color: white;
+        font-weight: 600;
+        padding: 0.6rem 1.2rem;
+        border-radius: 8px;
+    }}
+    .stButton > button[kind="primary"]:hover {{
+        background: linear-gradient(90deg, #00A9E0 0%, #84BD00 100%);
+        color: #00205B;
+    }}
+    h3 {{ color: #00205B !important; border-left: 4px solid #84BD00; padding-left: 10px; }}
 </style>
 """, unsafe_allow_html=True)
 
-c_logo, c_titulo = st.columns([1.2, 4])
-with c_logo:
-    if arq_logo:
-        st.image(arq_logo, width=210)
-with c_titulo:
-    st.markdown("<h2 style='color: #0B2545; margin-bottom: 0; padding-top: 8px;'>Gerador de Relatório Termográfico — O&M</h2>", unsafe_allow_html=True)
-    st.markdown("<p style='color: #00A896; font-weight: 600; margin-top: 2px;'>Operação e Manutenção • Padrão CRP-TEM-035-01-AA-BR</p>", unsafe_allow_html=True)
-
-st.markdown('<div class="faixa-voltalia"></div>', unsafe_allow_html=True)
+logo_html = f'<img src="data:image/png;base64,{b64_logo}" style="height: 46px; background: white; padding: 6px 12px; border-radius: 8px; margin-right: 18px;">' if b64_logo else ""
+st.markdown(f"""
+<div class="header-voltalia">
+    <div style="display: flex; align-items: center;">
+        {logo_html}
+        <div>
+            <h1>Portal de Análise Termográfica — O&M</h1>
+            <p>SOLAR • WIND • HYDRO • BIOMASS • STORAGE</p>
+        </div>
+    </div>
+    <div class="badge-norma">Padrão CRP-TEM-035-01-AA-BR</div>
+</div>
+""", unsafe_allow_html=True)
 
 aba1, aba2, aba3 = st.tabs(["📝 1. Dados e Uploads", "✅ 2. Confirmar Pontos Quentes", "👁️ 3. Pré-visualização e Download"])
 
@@ -226,10 +289,13 @@ def ajustar_tamanho_imagem_e_tabela(el_xml, altura_max_emu=2592000):
         for idx_l, tr in enumerate(linhas):
             for p_cel in tr.iter(qn('w:p')):
                 pPr = p_cel.find(qn('w:pPr')) or OxmlElement('w:pPr')
-                if p_cel.find(qn('w:pPr')) is None: p_cel.insert(0, pPr)
+                if p_cel.find(qn('w:pPr')) is None:
+                    p_cel.insert(0, pPr)
                 sp = pPr.find(qn('w:spacing')) or OxmlElement('w:spacing')
-                if pPr.find(qn('w:spacing')) is None: pPr.append(sp)
-                sp.set(qn('w:before'), '20'); sp.set(qn('w:after'), '20')
+                if pPr.find(qn('w:spacing')) is None:
+                    pPr.append(sp)
+                sp.set(qn('w:before'), '20')
+                sp.set(qn('w:after'), '20')
                 if idx_l < len(linhas) - 1 and pPr.find(qn('w:keepNext')) is None:
                     pPr.append(OxmlElement('w:keepNext'))
 
@@ -241,7 +307,8 @@ def transferir_imgs(el_xml, orig, dest):
             if oid and oid in orig.part.related_parts:
                 part = orig.part.related_parts[oid]
                 if 'image' in getattr(part, 'content_type', ''):
-                    if oid not in mapa: mapa[oid] = reg_img(part.blob, dest)
+                    if oid not in mapa:
+                        mapa[oid] = reg_img(part.blob, dest)
                     el.set(attr, mapa[oid])
 
 def ins_p(doc, el_xml, txt="", quebra=False, negrito=False, colar_proximo=False):
@@ -250,11 +317,17 @@ def ins_p(doc, el_xml, txt="", quebra=False, negrito=False, colar_proximo=False)
     el_xml.addnext(p._p)
     p.paragraph_format.space_before = Pt(1)
     p.paragraph_format.space_after = Pt(2)
-    if colar_proximo: p.paragraph_format.keep_with_next = True
+    if colar_proximo:
+        p.paragraph_format.keep_with_next = True
     if quebra:
-        br = OxmlElement('w:br'); br.set(qn('w:type'), 'page'); p.add_run()._r.append(br)
+        br = OxmlElement('w:br')
+        br.set(qn('w:type'), 'page')
+        p.add_run()._r.append(br)
     elif txt:
-        r = p.add_run(txt); r.bold = negrito; r.font.size = Pt(10.5); r.font.color.rgb = RGBColor(30, 41, 59)
+        r = p.add_run(txt)
+        r.bold = negrito
+        r.font.size = Pt(10.5)
+        r.font.color.rgb = RGBColor(30, 41, 59)
     return p._p
 
 def gerar_word_final(confirmados, texto_conc_final):
@@ -263,17 +336,22 @@ def gerar_word_final(confirmados, texto_conc_final):
     doc_final = Document("Relatório padrão.docx")
     for p_el in doc_final.element.body.iter(qn('w:p')):
         runs = list(p_el.findall(qn('w:r')))
-        if not runs: continue
+        if not runs:
+            continue
         txt = "".join(t.text for r in runs for t in r.findall(qn('w:t')) if t.text)
         for ant, nov in [("local da termografia", m["projeto"]), ("00 de Mes, Ano", m["data_capa"])]:
             if ant in txt:
                 txt = txt.replace(ant, nov)
                 rPr = runs[0].find(qn('w:rPr'))
-                if rPr is not None and rPr.find(qn('w:color')) is not None: rPr.find(qn('w:color')).set(qn('w:val'), '1E293B')
-                for r in runs[1:]: p_el.remove(r)
+                if rPr is not None and rPr.find(qn('w:color')) is not None:
+                    rPr.find(qn('w:color')).set(qn('w:val'), '1E293B')
+                for r in runs[1:]:
+                    p_el.remove(r)
                 ts = list(runs[0].findall(qn('w:t')))
-                for t in ts[1:]: runs[0].remove(t)
-                if ts: ts[0].text = txt
+                for t in ts[1:]:
+                    runs[0].remove(t)
+                if ts:
+                    ts[0].text = txt
     for tb in doc_final.tables:
         for ln in tb.rows:
             if len(ln.cells) >= 4:
@@ -281,23 +359,74 @@ def gerar_word_final(confirmados, texto_conc_final):
                 for idx_r, chave in enumerate(["elaborado por", "validado por", "aprovado por"]):
                     if chave in rot:
                         for c_i in range(1, 4):
-                            p = ln.cells[c_i].paragraphs[0]; al = p.alignment; p.clear(); p.alignment = al
-                            r = p.add_run(m["aprov"][idx_r][c_i]); r.font.size = Pt(10); r.font.color.rgb = RGBColor(30, 41, 59)
+                            p = ln.cells[c_i].paragraphs[0]
+                            al = p.alignment
+                            p.clear()
+                            p.alignment = al
+                            r = p.add_run(m["aprov"][idx_r][c_i])
+                            r.font.size = Pt(10)
+                            r.font.color.rgb = RGBColor(30, 41, 59)
     todos_p = list(doc_final.paragraphs) + [p for tb in doc_final.tables for ln in tb.rows for cl in ln.cells for p in cl.paragraphs]
     for p in todos_p:
-        if "\t" in p.text or "Pág" in p.text: continue
+        if "\t" in p.text or "Pág" in p.text:
+            continue
         tit = p.text.strip().upper()
-        if "DADOS DO EQUIPAMENTO" in tit: ins_p(doc_final, p._p, m["equip"])
-        elif "LOCAL DA INSPE" in tit: ins_p(doc_final, p._p, m["local"])
-        elif "GERA" in tit and "ATIVA" in tit: ins_p(doc_final, p._p, m["geracao"])
-        elif "DESCRI" in tit and "ATIVIDADE" in tit: ins_p(doc_final, p._p, m["descricao"])
+        if "DADOS DO EQUIPAMENTO" in tit:
+            ins_p(doc_final, p._p, m["equip"])
+        elif "LOCAL DA INSPE" in tit:
+            ins_p(doc_final, p._p, m["local"])
+        elif "GERA" in tit and "ATIVA" in tit:
+            ins_p(doc_final, p._p, m["geracao"])
+        elif "DESCRI" in tit and "ATIVIDADE" in tit:
+            ins_p(doc_final, p._p, m["descricao"])
         elif "TERMOGRAFIA" in tit and len(tit) < 35:
             cur = p._p
             for idx, reg in enumerate(st.session_state["registros"]):
-                if idx > 0 and m["uma_por_folha"]: cur = ins_p(doc_final, cur, quebra=True)
+                if idx > 0 and m["uma_por_folha"]:
+                    cur = ins_p(doc_final, cur, quebra=True)
                 itens_gr = reg["xml_grupo"]
                 for idx_el, (_, el) in enumerate(itens_gr):
                     cp = deepcopy(el)
                     transferir_imgs(cp, doc_bruto, doc_final)
                     ajustar_tamanho_imagem_e_tabela(cp, altura_max_emu=2592000)
                     cur.addnext(cp)
+                    cur = ins_p(doc_final, cp, "", colar_proximo=(idx_el < len(itens_gr) - 1))
+        elif "CONSIDERA" in tit and "FINAIS" in tit:
+            cur = ins_p(doc_final, p._p, texto_conc_final)
+            if confirmados:
+                cur = ins_p(doc_final, cur, "")
+                tb_res = doc_final.add_table(rows=1, cols=6)
+                tb_res.style = "Table Grid"
+                cab = ["Equipamento", "Ponto Inspecionado", "TMed (°C)", "TRef / TAmb (°C)", "ΔT (°C)", "Classificação"]
+                for i_c, h_txt in enumerate(cab):
+                    cel = tb_res.rows[0].cells[i_c]
+                    cel.text = h_txt
+                    cel._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="4472C4"/>'))
+                    for run in cel.paragraphs[0].runs:
+                        run.bold = True
+                        run.font.color.rgb = RGBColor(255, 255, 255)
+                        run.font.size = Pt(9.5)
+                for item in confirmados:
+                    row = tb_res.add_row().cells
+                    vals = [item["equip_plan"], item["ponto_plan"], f"{item['t_med']:.1f}".replace('.', ','), f"{item['t_ref']:.1f}".replace('.', ','), f"{item['delta']:.1f}".replace('.', ','), item["status"]]
+                    for i_c, v_txt in enumerate(vals):
+                        row[i_c].text = v_txt
+                        bg = item["cor"] if i_c == 5 else "D9E1F2"
+                        row[i_c]._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{bg}"/>'))
+                        for run in row[i_c].paragraphs[0].runs:
+                            run.font.size = Pt(9.5)
+                            if i_c == 5:
+                                run.bold = True
+                tb_res._tbl.getparent().remove(tb_res._tbl)
+                cur.addnext(tb_res._tbl)
+                cur = ins_p(doc_final, tb_res._tbl, "")
+            if m["dados_th"].strip():
+                cur = ins_p(doc_final, cur, m["dados_th"], negrito=True)
+            if st.session_state.get("foto_th_bytes"):
+                p_th = doc_final.add_paragraph()
+                p_th._p.getparent().remove(p_th._p)
+                cur.addnext(p_th._p)
+                p_th.add_run().add_picture(io.BytesIO(st.session_state["foto_th_bytes"]), width=Mm(95))
+    buf = io.BytesIO()
+    doc_final.save(buf)
+    return buf.getvalue()
