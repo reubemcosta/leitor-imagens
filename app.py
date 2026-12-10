@@ -17,7 +17,7 @@ def fmt_extenso(d): return f"{d.day:02d} de {MESES[d.month]}, {d.year}"
 def fmt_barra(d): return d.strftime("%d/%m/%Y")
 
 def classificar_temperatura(t_med, t_ref):
-    delta = round(t_med - t_ref, 1)
+delta = round(t_med - t_ref, 1)
     if t_med > 120.0:
         return delta, "Emergência", "FF4B4B"
     elif delta > 45.0:
