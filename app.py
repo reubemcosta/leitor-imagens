@@ -58,9 +58,7 @@ with st.form("form_relatorio"):
     gerar = st.form_submit_button("Gerar Relatório Final (.docx)", use_container_width=True)
 
 
-# --- FUNÇÕES DE PROCESSAMENTO ---
 def substituir_texto_em_elemento(elemento_xml, antigo, novo):
-    """Substitui texto mesmo se o Word tiver dividido a frase em vários trechos (runs) ou caixas de texto."""
     for p_el in elemento_xml.iter(qn('w:p')):
         runs = list(p_el.findall(qn('w:r')))
         if not runs:
@@ -68,7 +66,6 @@ def substituir_texto_em_elemento(elemento_xml, antigo, novo):
         texto_completo = "".join(t.text for r in runs for t in r.findall(qn('w:t')) if t.text)
         if antigo in texto_completo:
             texto_atualizado = texto_completo.replace(antigo, novo)
-            # Mantém o primeiro run com cor preta limpa e remove os demais
             primeiro_run = runs[0]
             rPr = primeiro_run.find(qn('w:rPr'))
             if rPr is not None:
@@ -169,11 +166,9 @@ if gerar:
             doc_bruto = Document(arquivo_termovisor)
             doc_final = Document("Relatório padrão.docx")
 
-            # 1. Preenche Projeto e Data na Capa (inclusive se estiverem em caixas de texto)
             substituir_texto_em_elemento(doc_final.element.body, "local da termografia", projeto)
             substituir_texto_em_elemento(doc_final.element.body, "00 de Mes, Ano", data_capa)
 
-            # 2. Preenche a Tabela de Aprovação da Capa
             for tabela in doc_final.tables:
                 for linha in tabela.rows:
                     if len(linha.cells) >= 4:
@@ -191,7 +186,6 @@ if gerar:
                             atualizar_celula_tabela(linha.cells[2], aprov_func)
                             atualizar_celula_tabela(linha.cells[3], aprov_data)
 
-            # 3. Extrai fotos e tabelas do termovisor
             elementos = []
             for child in doc_bruto.element.body:
                 tag = child.tag.split('}')[-1]
@@ -222,6 +216,15 @@ if gerar:
             if grupo_atual:
                 grupos.append(grupo_atual)
 
-            # 4. Preenche os tópicos 3 a 8
             todos_paragrafos = list(doc_final.paragraphs)
             for tabela in doc_final.tables:
+                for linha in tabela.rows:
+                    for celula in linha.cells:
+                        todos_paragrafos.extend(celula.paragraphs)
+
+            for p in todos_paragrafos:
+                if "\t" in p.text or "Pág" in p.text:
+                    continue
+                titulo = p.text.strip().upper()
+                if "DADOS DO EQUIPAMENTO" in titulo:
+                    inserir_paragrafo_apos(doc_final, p._p, equipamento)
