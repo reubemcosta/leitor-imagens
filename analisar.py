@@ -3,8 +3,7 @@ import os
 import zipfile
 import shutil
 from docx import Document
-from docxtpl import DocxTemplate, InlineImage
-from docx.shared import Mm
+from docx.shared import Mm, Pt
 from google import genai
 from PIL import Image
 
@@ -52,8 +51,17 @@ for i in range(0, len(tabelas), 2):
             "img_path": img_path
         })
 
-doc_final = DocxTemplate("Relatório padrão.docx")
-itens_render = []
+# Caso alguma imagem tenha ficado sem par de tabela, garante que todas entrem
+if not blocos and imagens_extraidas:
+    for idx, img_p in enumerate(imagens_extraidas):
+        blocos.append({
+            "arquivo": f"Termografia_{idx+1}",
+            "data": "",
+            "leituras": "Verificar na imagem",
+            "img_path": img_p
+        })
+
+itens_analisados = []
 resumo_geral = []
 
 for b in blocos:
@@ -64,9 +72,8 @@ for b in blocos:
     prompt = (
         f"Você é um técnico de O&M analisando uma termografia de subestação/usina solar (Voltalia, O&M-OPI-018-01-BR-BR). "
         f"Arquivo: {b['arquivo']}. Temperaturas registradas: {b['leituras']}. "
-        f"Identifique o componente visível (ex: seccionadora, isolador, cabo, polo, conexão), "
-        f"avalie o aquecimento comparando os pontos e classifique a severidade (Normal, Atenção ou Urgente). "
-        f"Responda em no máximo 3 linhas diretas e técnicas para constar no relatório."
+        f"Identifique o componente visível, avalie o aquecimento comparando os pontos e classifique a severidade (Normal, Atenção ou Urgente). "
+        f"Responda em no máximo 3 linhas diretas e técnicas."
     )
     
     try:
@@ -79,13 +86,7 @@ for b in blocos:
         diag = f"Análise indisponível ({e})"
         
     resumo_geral.append(f"- {b['arquivo']} ({b['leituras']}): {diag}")
-    itens_render.append({
-        "arquivo": b["arquivo"],
-        "data": b["data"],
-        "leituras": b["leituras"],
-        "diagnostico": diag,
-        "foto": InlineImage(doc_final, b["img_path"], width=Mm(115))
-    })
+    itens_analisados.append({**b, "diagnostico": diag})
 
 prompt_conclusao = (
     "Com base nos resultados da inspeção termográfica abaixo, escreva um parágrafo objetivo "
@@ -94,22 +95,66 @@ prompt_conclusao = (
 )
 
 try:
-    resp_geral = client.models.generate_content(
+    texto_conclusao = client.models.generate_content(
         model=MODELO_IA,
         contents=prompt_conclusao
     ).text.strip()
-except Exception as e:
-    resp_geral = "Inspeção concluída. Verificar pontos com elevação de temperatura listados na seção de Termografia."
+except Exception:
+    texto_conclusao = "Inspeção termográfica concluída. Verificar pontos com elevação térmica detalhados na seção 7."
 
-contexto = {
-    "equipamento": "Equipamentos de Alta/Média Tensão (Subestação)",
-    "local": "Local da Termografia (Subestação)",
-    "geracao": "Operação Normal",
-    "descricao_atividade": "Inspeção termográfica realizada nos componentes da subestação conforme instrução operacional O&M-OPI-018-01-BR-BR, utilizando câmera termográfica para identificação de pontos quentes.",
-    "itens": itens_render,
-    "consideracoes_finais": resp_geral
-}
+doc_final = Document("Relatório padrão.docx")
 
-doc_final.render(contexto)
+def inserir_apos(paragrafo, texto, negrito=False):
+    novo_p = paragrafo.insert_paragraph_before("")
+    paragrafo._p.addnext(novo_p._p)
+    run = novo_p.add_run(texto)
+    run.bold = negrito
+    run.font.size = Pt(10)
+    return novo_p
+
+# Coleta todos os parágrafos (do corpo e dentro de tabelas, ignorando o índice)
+todos_paragrafos = list(doc_final.paragraphs)
+for tabela in doc_final.tables:
+    for linha in tabela.rows:
+        for celula in linha.cells:
+            todos_paragrafos.extend(celula.paragraphs)
+
+achou_termografia = False
+for p in todos_paragrafos:
+    # Ignora linhas do sumário/índice que terminam com número de página ou têm tabulação
+    if "\t" in p.text or "Pág" in p.text:
+        continue
+    titulo = p.text.strip().upper()
+    if "DADOS DO EQUIPAMENTO" in titulo:
+        inserir_apos(p, "Equipamentos de Alta/Média Tensão e Conexões da Subestação.")
+    elif "LOCAL DA INSPE" in titulo:
+        inserir_apos(p, "Subestação / Área Operacional (conforme registros termográficos).")
+    elif "GERA" in titulo and "ATIVA" in titulo:
+        inserir_apos(p, "Operação Normal durante a coleta.")
+    elif "DESCRI" in titulo and "ATIVIDADE" in titulo:
+        inserir_apos(p, "Inspeção termográfica realizada nos componentes elétricos conforme instrução operacional O&M-OPI-018-01-BR-BR, visando identificar anomalias térmicas e pontos quentes.")
+    elif "TERMOGRAFIA" in titulo and len(titulo) < 35:
+        achou_termografia = True
+        cursor = p
+        for item in itens_analisados:
+            cursor = inserir_apos(cursor, f"Arquivo: {item['arquivo']} | Data: {item['data']}", negrito=True)
+            p_img = cursor.insert_paragraph_before("")
+            cursor._p.addnext(p_img._p)
+            p_img.add_run().add_picture(item["img_path"], width=Mm(110))
+            cursor = p_img
+            cursor = inserir_apos(cursor, f"Leituras: {item['leituras']}")
+            cursor = inserir_apos(cursor, f"Diagnóstico: {item['diagnostico']}\n")
+    elif "CONSIDERA" in titulo and "FINAIS" in titulo:
+        inserir_apos(p, texto_conclusao)
+
+# Garantia extra: se o título 7 estiver em caixa de texto especial, adiciona as fotos no final do documento
+if not achou_termografia:
+    doc_final.add_heading("7. TERMOGRAFIA (ANEXOS EXTRAÍDOS)", level=1)
+    for item in itens_analisados:
+        doc_final.add_paragraph(f"Arquivo: {item['arquivo']} | Data: {item['data']}").runs[0].bold = True
+        doc_final.add_picture(item["img_path"], width=Mm(110))
+        doc_final.add_paragraph(f"Leituras: {item['leituras']}")
+        doc_final.add_paragraph(f"Diagnóstico: {item['diagnostico']}\n")
+
 doc_final.save("Relatorio_Final.docx")
 shutil.rmtree("temp_imgs", ignore_errors=True)
