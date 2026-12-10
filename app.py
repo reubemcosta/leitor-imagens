@@ -366,19 +366,193 @@ with aba2:
         if "docx_final" in st.session_state:
             st.download_button("📥 Baixar Relatório Final (.docx)", data=st.session_state["docx_final"], file_name=f"Relatorio_{st.session_state['meta']['projeto'].replace(' ', '_')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
 
-with aba3:
-    if "docx_final" not in st.session_state:
-        st.info("Conclua as etapas 1 e 2 para visualizar o relatório pronto aqui.")
-    else:
-        m = st.session_state["meta"]
-        st.subheader("Resumo do Documento Gerado")
-        st.markdown(f"**Projeto:** {m['projeto']} | **Data:** {m['data_capa']} | **Local:** {m['local']} | **Geração:** {m['geracao']}")
-        st.markdown(f"**8. Considerações Finais:** {st.session_state['texto_conc_final']}")
-        if st.session_state["confirmados_final"]:
-            st.table([{
-                "Equipamento": x["equip_plan"], "Ponto Inspecionado": x["ponto_plan"],
-                "TMed (°C)": x["t_med"], "TRef (°C)": x["t_ref"], "ΔT (°C)": x["delta"], "Classificação": x["status"]
-            } for x in st.session_state["confirmados_final"]])
-        if st.session_state.get("foto_th_bytes"):
-            st.image(st.session_state["foto_th_bytes"], caption=m["dados_th"], width=300)
-        st.download_button("📥 Baixar Relatório Final (.docx)", data=st.session_state["docx_final"], file_name=f"Relatorio_{m['projeto'].replace(' ', '_')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
+def reg_img(blob, doc):
+    try:
+        r = doc.add_paragraph().add_run()
+        sh = r.add_picture(io.BytesIO(blob))
+        rid = sh._inline.graphic.graphicData.pic.blipFill.blip.embed
+        r._r.getparent().getparent().remove(r._r.getparent())
+        return rid
+    except Exception:
+        buf = io.BytesIO()
+        Image.open(io.BytesIO(blob)).save(buf, format="PNG")
+        buf.seek(0)
+        r = doc.add_paragraph().add_run()
+        sh = r.add_picture(buf)
+        rid = sh._inline.graphic.graphicData.pic.blipFill.blip.embed
+        r._r.getparent().getparent().remove(r._r.getparent())
+        return rid
+
+def ajustar_tamanho_imagem_e_tabela(el_xml, altura_max_emu=2592000):
+    """Ajusta a foto para 72mm de altura (2592000 EMUs) e compacta as tabelas para caberem na mesma folha."""
+    # Redimensiona proporcionalmente qualquer imagem dentro do bloco
+    for ext_el in list(el_xml.iter(qn('wp:extent'))) + list(el_xml.iter(qn('a:ext'))):
+        cx = ext_el.get('cx')
+        cy = ext_el.get('cy')
+        if cx and cy and int(cy) > 100000:
+            w_orig, h_orig = int(cx), int(cy)
+            if h_orig > altura_max_emu:
+                escala = altura_max_emu / float(h_orig)
+                ext_el.set('cx', str(int(w_orig * escala)))
+                ext_el.set('cy', str(int(altura_max_emu)))
+
+    # Se for tabela, ajusta largura total para 165mm e mantém todas as linhas juntas na mesma folha
+    if el_xml.tag.endswith('tbl'):
+        tblPr = el_xml.find(qn('w:tblPr'))
+        if tblPr is not None:
+            tblW = tblPr.find(qn('w:tblW'))
+            if tblW is not None:
+                tblW.set(qn('w:w'), '9350')
+                tblW.set(qn('w:type'), 'dxa')
+        linhas = el_xml.findall(qn('w:tr'))
+        for idx_l, tr in enumerate(linhas):
+            for p_cel in tr.iter(qn('w:p')):
+                pPr = p_cel.find(qn('w:pPr'))
+                if pPr is None:
+                    pPr = OxmlElement('w:pPr')
+                    p_cel.insert(0, pPr)
+                sp = pPr.find(qn('w:spacing'))
+                if sp is None:
+                    sp = OxmlElement('w:spacing')
+                    pPr.append(sp)
+                sp.set(qn('w:before'), '20')
+                sp.set(qn('w:after'), '20')
+                if idx_l < len(linhas) - 1 and pPr.find(qn('w:keepNext')) is None:
+                    pPr.append(OxmlElement('w:keepNext'))
+
+def transferir_imgs(el_xml, orig, dest):
+    mapa = {}
+    for el in el_xml.iter():
+        for attr in (qn('r:embed'), qn('r:id')):
+            oid = el.get(attr)
+            if oid and oid in orig.part.related_parts:
+                part = orig.part.related_parts[oid]
+                if 'image' in getattr(part, 'content_type', ''):
+                    if oid not in mapa:
+                        mapa[oid] = reg_img(part.blob, dest)
+                    el.set(attr, mapa[oid])
+
+def ins_p(doc, el_xml, txt="", quebra=False, negrito=False, colar_proximo=False):
+    p = doc.add_paragraph()
+    p._p.getparent().remove(p._p)
+    el_xml.addnext(p._p)
+    p.paragraph_format.space_before = Pt(1)
+    p.paragraph_format.space_after = Pt(2)
+    if colar_proximo:
+        p.paragraph_format.keep_with_next = True
+    if quebra:
+        br = OxmlElement('w:br')
+        br.set(qn('w:type'), 'page')
+        p.add_run()._r.append(br)
+    elif txt:
+        r = p.add_run(txt)
+        r.bold = negrito
+        r.font.size = Pt(10.5)
+        r.font.color.rgb = RGBColor(30, 41, 59)
+    return p._p
+
+def gerar_word_final(confirmados, texto_conc_final):
+    m = st.session_state["meta"]
+    doc_bruto = Document(io.BytesIO(st.session_state["raw_termovisor"]))
+    doc_final = Document("Relatório padrão.docx")
+
+    for p_el in doc_final.element.body.iter(qn('w:p')):
+        runs = list(p_el.findall(qn('w:r')))
+        if not runs:
+            continue
+        txt = "".join(t.text for r in runs for t in r.findall(qn('w:t')) if t.text)
+        for ant, nov in [("local da termografia", m["projeto"]), ("00 de Mes, Ano", m["data_capa"])]:
+            if ant in txt:
+                txt = txt.replace(ant, nov)
+                rPr = runs[0].find(qn('w:rPr'))
+                if rPr is not None and rPr.find(qn('w:color')) is not None:
+                    rPr.find(qn('w:color')).set(qn('w:val'), '1E293B')
+                for r in runs[1:]:
+                    p_el.remove(r)
+                ts = list(runs[0].findall(qn('w:t')))
+                for t in ts[1:]:
+                    runs[0].remove(t)
+                if ts:
+                    ts[0].text = txt
+
+    for tb in doc_final.tables:
+        for ln in tb.rows:
+            if len(ln.cells) >= 4:
+                rot = ln.cells[0].text.strip().lower()
+                for idx_r, chave in enumerate(["elaborado por", "validado por", "aprovado por"]):
+                    if chave in rot:
+                        for c_i in range(1, 4):
+                            p = ln.cells[c_i].paragraphs[0]
+                            al = p.alignment
+                            p.clear()
+                            p.alignment = al
+                            r = p.add_run(m["aprov"][idx_r][c_i])
+                            r.font.size = Pt(10)
+                            r.font.color.rgb = RGBColor(30, 41, 59)
+
+    todos_p = list(doc_final.paragraphs) + [p for tb in doc_final.tables for ln in tb.rows for cl in ln.cells for p in cl.paragraphs]
+    for p in todos_p:
+        if "\t" in p.text or "Pág" in p.text:
+            continue
+        tit = p.text.strip().upper()
+        if "DADOS DO EQUIPAMENTO" in tit:
+            ins_p(doc_final, p._p, m["equip"])
+        elif "LOCAL DA INSPE" in tit:
+            ins_p(doc_final, p._p, m["local"])
+        elif "GERA" in tit and "ATIVA" in tit:
+            ins_p(doc_final, p._p, m["geracao"])
+        elif "DESCRI" in tit and "ATIVIDADE" in tit:
+            ins_p(doc_final, p._p, m["descricao"])
+        elif "TERMOGRAFIA" in tit and len(tit) < 35:
+            cur = p._p
+            for idx, reg in enumerate(st.session_state["registros"]):
+                if idx > 0 and m["uma_por_folha"]:
+                    cur = ins_p(doc_final, cur, quebra=True)
+                itens_gr = reg["xml_grupo"]
+                for idx_el, (_, el) in enumerate(itens_gr):
+                    cp = deepcopy(el)
+                    transferir_imgs(cp, doc_bruto, doc_final)
+                    ajustar_tamanho_imagem_e_tabela(cp, altura_max_emu=2592000)
+                    cur.addnext(cp)
+                    eh_ultimo = (idx_el == len(itens_gr) - 1)
+                    cur = ins_p(doc_final, cp, "", colar_proximo=(not eh_ultimo))
+        elif "CONSIDERA" in tit and "FINAIS" in tit:
+            cur = ins_p(doc_final, p._p, texto_conc_final)
+            if confirmados:
+                cur = ins_p(doc_final, cur, "")
+                tb_res = doc_final.add_table(rows=1, cols=6)
+                tb_res.style = "Table Grid"
+                cab = ["Equipamento", "Ponto Inspecionado", "TMed (°C)", "TRef / TAmb (°C)", "ΔT (°C)", "Classificação"]
+                for i_c, h_txt in enumerate(cab):
+                    cel = tb_res.rows[0].cells[i_c]
+                    cel.text = h_txt
+                    cel._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="4472C4"/>'))
+                    for run in cel.paragraphs[0].runs:
+                        run.bold = True
+                        run.font.color.rgb = RGBColor(255, 255, 255)
+                        run.font.size = Pt(9.5)
+                for item in confirmados:
+                    row = tb_res.add_row().cells
+                    vals = [item["equip_plan"], item["ponto_plan"], f"{item['t_med']:.1f}".replace('.', ','), f"{item['t_ref']:.1f}".replace('.', ','), f"{item['delta']:.1f}".replace('.', ','), item["status"]]
+                    for i_c, v_txt in enumerate(vals):
+                        row[i_c].text = v_txt
+                        bg = item["cor"] if i_c == 5 else "D9E1F2"
+                        row[i_c]._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{bg}"/>'))
+                        for run in row[i_c].paragraphs[0].runs:
+                            run.font.size = Pt(9.5)
+                            if i_c == 5:
+                                run.bold = True
+                tb_res._tbl.getparent().remove(tb_res._tbl)
+                cur.addnext(tb_res._tbl)
+                cur = ins_p(doc_final, tb_res._tbl, "")
+            if m["dados_th"].strip():
+                cur = ins_p(doc_final, cur, m["dados_th"], negrito=True)
+            if st.session_state.get("foto_th_bytes"):
+                p_th = doc_final.add_paragraph()
+                p_th._p.getparent().remove(p_th._p)
+                cur.addnext(p_th._p)
+                p_th.add_run().add_picture(io.BytesIO(st.session_state["foto_th_bytes"]), width=Mm(95))
+
+    buf = io.BytesIO()
+    doc_final.save(buf)
+    return buf.getvalue()
