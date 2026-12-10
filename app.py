@@ -50,7 +50,8 @@ def obter_logo_voltalia():
     return None
 
 logo_bytes = obter_logo_voltalia()
-st.set_page_config(page_title="Voltalia O&M • Análise Termográfica", page_icon=io.BytesIO(logo_bytes) if logo_bytes else "⚡", layout="wide")
+icone_bytes = open("icone_voltalia.png", "rb").read() if os.path.exists("icone_voltalia.png") else logo_bytes
+st.set_page_config(page_title="Voltalia | O&M Termografia", page_icon=io.BytesIO(icone_bytes) if icone_bytes else "⚡", layout="wide")
 
 b64_logo = base64.b64encode(logo_bytes).decode() if logo_bytes else ""
 bg_css = f"""
