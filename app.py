@@ -50,7 +50,17 @@ def obter_logo_voltalia():
     return None
 
 logo_bytes = obter_logo_voltalia()
-icone_bytes = open("icone_voltalia.png", "rb").read() if os.path.exists("icone_voltalia.png") else logo_bytes
+icone_bytes = None
+for arq_ic in glob.glob("**/*.*", recursive=True):
+    if arq_ic.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+        try:
+            im_t = Image.open(arq_ic)
+            w_t, h_t = im_t.size
+            if 0.8 <= (w_t / float(h_t)) <= 1.25:
+                icone_bytes = open(arq_ic, "rb").read()
+                break
+        except Exception:
+            pass
 st.set_page_config(page_title="Voltalia | O&M Termografia", page_icon=io.BytesIO(icone_bytes) if icone_bytes else "⚡", layout="wide")
 
 b64_logo = base64.b64encode(logo_bytes).decode() if logo_bytes else ""
