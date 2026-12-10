@@ -248,66 +248,38 @@ if analisar_btn:
                 "aprov": [["Elaborado por", elab_nome, elab_func, elab_data], ["Validado por", val_nome, val_func, val_data], ["Aprovado por", aprov_nome, aprov_func, aprov_data]]
             }
             aba1.success(f"Leitura concluída! {len(regs)} imagens analisadas. Clique na aba '✅ 2. Confirmar Pontos Quentes' acima.")
-def reg_img(blob, doc):
-    try:
-        r = doc.add_paragraph().add_run()
-        sh = r.add_picture(io.BytesIO(blob))
-        rid = sh._inline.graphic.graphicData.pic.blipFill.blip.embed
-        r._r.getparent().getparent().remove(r._r.getparent())
-        return rid
-    except Exception:
-        buf = io.BytesIO()
-        Image.open(io.BytesIO(blob)).save(buf, format="PNG")
-        buf.seek(0)
-        r = doc.add_paragraph().add_run()
-        sh = r.add_picture(buf)
-        rid = sh._inline.graphic.graphicData.pic.blipFill.blip.embed
-        r._r.getparent().getparent().remove(r._r.getparent())
-        return rid
+def ajustar_tabela_original(tbl_xml):
+    tblPr = tbl_xml.find(qn('w:tblPr'))
+    if tblPr is not None and tblPr.find(qn('w:tblW')) is not None:
+        tblPr.find(qn('w:tblW')).set(qn('w:w'), '9350')
+        tblPr.find(qn('w:tblW')).set(qn('w:type'), 'dxa')
+    linhas = tbl_xml.findall(qn('w:tr'))
+    for idx_l, tr in enumerate(linhas):
+        trPr = tr.find(qn('w:trPr'))
+        if trPr is not None:
+            for trH in trPr.findall(qn('w:trHeight')):
+                trPr.remove(trH)
+        for p_cel in tr.iter(qn('w:p')):
+            pPr = p_cel.find(qn('w:pPr')) or OxmlElement('w:pPr')
+            if p_cel.find(qn('w:pPr')) is None:
+                p_cel.insert(0, pPr)
+            sp = pPr.find(qn('w:spacing')) or OxmlElement('w:spacing')
+            if pPr.find(qn('w:spacing')) is None:
+                pPr.append(sp)
+            sp.set(qn('w:before'), '15')
+            sp.set(qn('w:after'), '15')
+            if idx_l < len(linhas) - 1 and pPr.find(qn('w:keepNext')) is None:
+                pPr.append(OxmlElement('w:keepNext'))
 
-def ajustar_tamanho_imagem_e_tabela(el_xml, altura_max_emu=2340000):
-    for ext_el in list(el_xml.iter(qn('wp:extent'))) + list(el_xml.iter(qn('a:ext'))):
-        cx, cy = ext_el.get('cx'), ext_el.get('cy')
-        if cx and cy and int(cy) > 100000:
-            w_orig, h_orig = int(cx), int(cy)
-            if h_orig > altura_max_emu:
-                escala = altura_max_emu / float(h_orig)
-                ext_el.set('cx', str(int(w_orig * escala)))
-                ext_el.set('cy', str(int(altura_max_emu)))
-    if el_xml.tag.endswith('tbl'):
-        tblPr = el_xml.find(qn('w:tblPr'))
-        if tblPr is not None and tblPr.find(qn('w:tblW')) is not None:
-            tblPr.find(qn('w:tblW')).set(qn('w:w'), '9350')
-            tblPr.find(qn('w:tblW')).set(qn('w:type'), 'dxa')
-        linhas = el_xml.findall(qn('w:tr'))
-        for idx_l, tr in enumerate(linhas):
-            trPr = tr.find(qn('w:trPr'))
-            if trPr is not None:
-                for trH in trPr.findall(qn('w:trHeight')):
-                    trPr.remove(trH)
-            for p_cel in tr.iter(qn('w:p')):
-                pPr = p_cel.find(qn('w:pPr')) or OxmlElement('w:pPr')
-                if p_cel.find(qn('w:pPr')) is None:
-                    p_cel.insert(0, pPr)
-                sp = pPr.find(qn('w:spacing')) or OxmlElement('w:spacing')
-                if pPr.find(qn('w:spacing')) is None:
-                    pPr.append(sp)
-                sp.set(qn('w:before'), '15')
-                sp.set(qn('w:after'), '15')
-                if idx_l < len(linhas) - 1 and pPr.find(qn('w:keepNext')) is None:
-                    pPr.append(OxmlElement('w:keepNext'))
-
-def transferir_imgs(el_xml, orig, dest):
-    mapa = {}
-    for el in el_xml.iter():
+def extrair_blob_da_celula(el_xml, orig):
+    for sub in el_xml.iter():
         for attr in (qn('r:embed'), qn('r:id')):
-            oid = el.get(attr)
+            oid = sub.get(attr)
             if oid and oid in orig.part.related_parts:
                 part = orig.part.related_parts[oid]
-                if 'image' in getattr(part, 'content_type', ''):
-                    if oid not in mapa:
-                        mapa[oid] = reg_img(part.blob, dest)
-                    el.set(attr, mapa[oid])
+                if 'image' in getattr(part, 'content_type', '') and len(part.blob) > 5000:
+                    return part.blob
+    return None
 
 def ins_p(doc, el_xml, txt="", quebra=False, negrito=False, colar_proximo=False):
     p = doc.add_paragraph()
@@ -326,6 +298,25 @@ def ins_p(doc, el_xml, txt="", quebra=False, negrito=False, colar_proximo=False)
         r.bold = negrito
         r.font.size = Pt(10.5)
         r.font.color.rgb = RGBColor(30, 41, 59)
+    return p._p
+
+def ins_foto_pura(doc, el_xml, blob_bytes, altura_mm=68, colar_proximo=True):
+    p = doc.add_paragraph()
+    p._p.getparent().remove(p._p)
+    el_xml.addnext(p._p)
+    p.alignment = 1
+    p.paragraph_format.space_before = Pt(3)
+    p.paragraph_format.space_after = Pt(3)
+    if colar_proximo:
+        p.paragraph_format.keep_with_next = True
+    run = p.add_run()
+    try:
+        run.add_picture(io.BytesIO(blob_bytes), height=Mm(altura_mm))
+    except Exception:
+        buf = io.BytesIO()
+        Image.open(io.BytesIO(blob_bytes)).save(buf, format="PNG")
+        buf.seek(0)
+        run.add_picture(buf, height=Mm(altura_mm))
     return p._p
 
 def gerar_word_final(confirmados, texto_conc_final):
@@ -384,11 +375,15 @@ def gerar_word_final(confirmados, texto_conc_final):
                     cur = ins_p(doc_final, cur, quebra=True)
                 itens_gr = reg["xml_grupo"]
                 for idx_el, (_, el) in enumerate(itens_gr):
-                    cp = deepcopy(el)
-                    transferir_imgs(cp, doc_bruto, doc_final)
-                    ajustar_tamanho_imagem_e_tabela(cp, altura_max_emu=2340000)
-                    cur.addnext(cp)
-                    cur = ins_p(doc_final, cp, "", colar_proximo=(idx_el < len(itens_gr) - 1))
+                    eh_ultimo = (idx_el == len(itens_gr) - 1)
+                    blob_foto = extrair_blob_da_celula(el, doc_bruto)
+                    if blob_foto:
+                        cur = ins_foto_pura(doc_final, cur, blob_foto, altura_mm=68, colar_proximo=(not eh_ultimo))
+                    else:
+                        cp = deepcopy(el)
+                        ajustar_tabela_original(cp)
+                        cur.addnext(cp)
+                        cur = ins_p(doc_final, cp, "", colar_proximo=(not eh_ultimo))
         elif "CONSIDERA" in tit and "FINAIS" in tit:
             cur = ins_p(doc_final, p._p, texto_conc_final)
             if confirmados:
