@@ -14,7 +14,7 @@ jobs:
 
       - name: Instalar bibliotecas Python (Gemini e Word)
         run: |
-          pip install google-genai docxtpl pillow
+          pip install google-genai docxtpl python-docx pillow
 
       - name: Rodar o script Python com IA
         env:
