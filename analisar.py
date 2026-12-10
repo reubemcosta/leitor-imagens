@@ -65,7 +65,7 @@ for child in doc_bruto.element.body:
         blocos_xml.append(copia)
     elif tag == 'p':
         tem_texto = any(t.text and t.text.strip() for t in copia.iter(qn('w:t')))
-        tem_img = any(True for _ in copia.iter(qn('a:blip'))) or any(True for _ in copia.iter(qn('v:imagedata')))
+        tem_img = any(el.tag.endswith(('blip', 'imagedata')) for el in copia.iter())
         if tem_texto or tem_img:
             blocos_xml.append(copia)
 
