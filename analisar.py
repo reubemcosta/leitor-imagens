@@ -2,7 +2,7 @@ import glob
 import io
 from copy import deepcopy
 from docx import Document
-from docx.shared import Pt
+from docx.shared import Pt, Mm
 from docx.oxml.ns import qn
 from PIL import Image
 
@@ -14,25 +14,39 @@ caminho_termovisor = arquivos_docx[0]
 doc_bruto = Document(caminho_termovisor)
 doc_final = Document("Relatório padrão.docx")
 
+def registrar_imagem_no_destino(blob_bytes, doc_destino):
+    """Adiciona a imagem via método oficial do python-docx e retorna o rId criado."""
+    try:
+        run_temp = doc_destino.add_paragraph().add_run()
+        inline_shape = run_temp.add_picture(io.BytesIO(blob_bytes), width=Mm(10))
+        rid = inline_shape._inline.graphic.graphicData.pic.blipFill.blip.embed
+        p_temp = run_temp._r.getparent()
+        p_temp.getparent().remove(p_temp)
+        return rid
+    except Exception:
+        buf = io.BytesIO()
+        Image.open(io.BytesIO(blob_bytes)).save(buf, format="PNG")
+        buf.seek(0)
+        run_temp = doc_destino.add_paragraph().add_run()
+        inline_shape = run_temp.add_picture(buf, width=Mm(10))
+        rid = inline_shape._inline.graphic.graphicData.pic.blipFill.blip.embed
+        p_temp = run_temp._r.getparent()
+        p_temp.getparent().remove(p_temp)
+        return rid
+
 def transferir_imagens_do_xml(elemento_xml, doc_origem, doc_destino):
-    """Encontra qualquer imagem dentro do bloco/tabela e registra no documento final."""
+    """Encontra qualquer imagem dentro do bloco/tabela e atualiza o rId no documento final."""
+    mapa_rids = {}
     for el in elemento_xml.iter():
         for attr in (qn('r:embed'), qn('r:id')):
             old_rid = el.get(attr)
             if old_rid and old_rid in doc_origem.part.related_parts:
                 rel_part = doc_origem.part.related_parts[old_rid]
                 if 'image' in getattr(rel_part, 'content_type', ''):
-                    try:
-                        _, new_rid = doc_destino.part.get_or_add_image_part(io.BytesIO(rel_part.blob))
-                    except Exception:
-                        # Converte para PNG caso seja formato especial
-                        buf = io.BytesIO()
-                        Image.open(io.BytesIO(rel_part.blob)).save(buf, format="PNG")
-                        buf.seek(0)
-                        _, new_rid = doc_destino.part.get_or_add_image_part(buf)
-                    el.set(attr, new_rid)
+                    if old_rid not in mapa_rids:
+                        mapa_rids[old_rid] = registrar_imagem_no_destino(rel_part.blob, doc_destino)
+                    el.set(attr, mapa_rids[old_rid])
 
-# Extrai na ordem exata todos os blocos (fotos e tabelas) do arquivo do termovisor
 blocos_xml = []
 for child in doc_bruto.element.body:
     tag = child.tag.split('}')[-1]
@@ -43,7 +57,6 @@ for child in doc_bruto.element.body:
     transferir_imagens_do_xml(copia, doc_bruto, doc_final)
     
     if tag == 'tbl':
-        # Remove posicionamento flutuante para as tabelas ficarem alinhadas uma abaixo da outra
         tblPr = copia.find(qn('w:tblPr'))
         if tblPr is not None:
             tblpPr = tblPr.find(qn('w:tblpPr'))
