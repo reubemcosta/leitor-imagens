@@ -17,7 +17,7 @@ def fmt_extenso(d): return f"{d.day:02d} de {MESES[d.month]}, {d.year}"
 def fmt_barra(d): return d.strftime("%d/%m/%Y")
 
 def classificar_temperatura(t_med, t_ref):
-delta = round(t_med - t_ref, 1)
+    delta = round(t_med - t_ref, 1)
     if t_med > 120.0:
         return delta, "Emergência", "FF4B4B"
     elif delta > 45.0:
@@ -48,6 +48,7 @@ def obter_logo_voltalia():
             candidatos.sort(key=lambda x: x[0])
             return candidatos[0][1]
     return None
+
 logo_bytes = obter_logo_voltalia()
 st.set_page_config(page_title="Voltalia O&M • Análise Termográfica", page_icon=io.BytesIO(logo_bytes) if logo_bytes else "⚡", layout="wide")
 
@@ -68,6 +69,7 @@ bg_css = f"""
     z-index: 0;
 }}
 """ if b64_logo else ""
+
 st.markdown(f"""
 <style>
     {bg_css}
@@ -83,16 +85,12 @@ st.markdown(f"""
         justify-content: space-between;
         margin-bottom: 20px;
     }}
-    .header-voltalia h1 {{ color: #FFFFFF; font-size: 1.65rem; margin: 0; font-weight: 700; letter-spacing: 0.3px; }}
+    .header-voltalia h1 {{ color: #FFFFFF; font-size: 1.65rem; margin: 0; font-weight: 700; }}
     .header-voltalia p {{ color: #84BD00; font-size: 0.92rem; margin: 4px 0 0 0; font-weight: 600; }}
     .badge-norma {{ background: rgba(255,255,255,0.12); color: #E0F2FE; padding: 6px 14px; border-radius: 20px; font-size: 0.82rem; border: 1px solid rgba(0,169,224,0.4); }}
     .stButton > button[kind="primary"] {{
         background: linear-gradient(90deg, #00205B 0%, #0055B8 100%);
-        border: none;
-        color: white;
-        font-weight: 600;
-        padding: 0.6rem 1.2rem;
-        border-radius: 8px;
+        border: none; color: white; font-weight: 600; padding: 0.6rem 1.2rem; border-radius: 8px;
     }}
     .stButton > button[kind="primary"]:hover {{
         background: linear-gradient(90deg, #00A9E0 0%, #84BD00 100%);
@@ -157,6 +155,7 @@ with aba1:
         "6. Descrição da Atividade",
         value=f"Inspeção termográfica realizada no dia {fmt_barra(dt_capa_obj)}, na {projeto} – {local_insp}, conforme Instrução Operacional O&M-OPI-018-01-BR-BR."
     )
+
     st.subheader("Termohigrômetro e Arquivos")
     c_th1, c_th2 = st.columns(2)
     t_ref = c_th1.number_input("Temperatura Ambiente / Referência TRef (°C)", value=24.5, step=0.1, format="%.1f")
@@ -165,7 +164,6 @@ with aba1:
     arquivo_termovisor = c_th2.file_uploader("Relatório bruto (.docx) que sai do Termovisor", type=["docx"])
 
     analisar_btn = st.button("🔍 1. Ler Termovisor e Conferir Pontos", type="primary", use_container_width=True)
-
 def extrair_blocos_termovisor(bytes_docx, temp_ref):
     doc_bruto = Document(io.BytesIO(bytes_docx))
     elementos = []
@@ -250,7 +248,6 @@ if analisar_btn:
                 "aprov": [["Elaborado por", elab_nome, elab_func, elab_data], ["Validado por", val_nome, val_func, val_data], ["Aprovado por", aprov_nome, aprov_func, aprov_data]]
             }
             aba1.success(f"Leitura concluída! {len(regs)} imagens analisadas. Clique na aba '✅ 2. Confirmar Pontos Quentes' acima.")
-
 def reg_img(blob, doc):
     try:
         r = doc.add_paragraph().add_run()
@@ -427,3 +424,60 @@ def gerar_word_final(confirmados, texto_conc_final):
     buf = io.BytesIO()
     doc_final.save(buf)
     return buf.getvalue()
+with aba2:
+    if "registros" not in st.session_state:
+        st.info("Envie o relatório do termovisor na aba '📝 1. Dados e Uploads' primeiro.")
+    else:
+        regs = st.session_state["registros"]
+        suspeitos = [r for r in regs if r["status"] != "Aprovado"]
+        st.subheader(f"Análise Térmica: {len(suspeitos)} ponto(s) acima do limite encontrados de {len(regs)} fotos")
+        st.write("Confira cada foto abaixo. Marque apenas os pontos que realmente apresentam anomalia na estrutura:")
+        confirmados_lista = []
+        for r in regs:
+            if r["status"] == "Aprovado":
+                continue
+            with st.container(border=True):
+                c_img, c_dados = st.columns([1, 2])
+                if r["img_bytes"]:
+                    c_img.image(r["img_bytes"], caption=r["nome_arq"], use_container_width=True)
+                temps_str = " | ".join([f"{p}: {v:.1f}°C" for p, v in r["temps"]])
+                c_dados.markdown(f"**Arquivo:** `{r['nome_arq']}`  \n**Leituras:** {temps_str}  \n**Maior Temp ($T_{{Med}}$):** `{r['t_med']:.1f}°C` ({r['ponto_max']}) | **$\Delta T$:** `{r['delta']:.1f}°C` | **Classificação:** **{r['status']}**")
+                incluir = c_dados.checkbox(f"✅ Confirmar ponto quente em {r['nome_arq']}", value=True, key=f"chk_{r['id']}")
+                c_e1, c_e2 = c_dados.columns(2)
+                eq_p = c_e1.text_input("Equipamento (na planilha)", value="RMT", key=f"eq_{r['id']}")
+                pt_p = c_e2.text_input("Ponto Inspecionado (ex: POLO B)", value=f"{r['ponto_max']} - POLO B", key=f"pt_{r['id']}")
+                if incluir:
+                    confirmados_lista.append({**r, "equip_plan": eq_p, "ponto_plan": pt_p})
+        with st.expander("➕ Ver também fotos aprovadas (ΔT < 15°C) caso queira incluir alguma manualmente"):
+            for r in regs:
+                if r["status"] == "Aprovado":
+                    c_a1, c_a2 = st.columns([1, 3])
+                    if r["img_bytes"]:
+                        c_a1.image(r["img_bytes"], width=140)
+                    if c_a2.checkbox(f"Incluir {r['nome_arq']} (TMed: {r['t_med']:.1f}°C | ΔT: {r['delta']:.1f}°C)", value=False, key=f"chk_ok_{r['id']}"):
+                        confirmados_lista.append({**r, "equip_plan": "RMT", "ponto_plan": f"{r['ponto_max']} - POLO B"})
+        st.subheader("Texto das Considerações Finais (Tópico 8)")
+        texto_sugerido = f"A inspeção termográfica realizada detectou sobretemperatura (pontos quentes) caracterizando anomalia térmica nas conexões/componentes localizados nas estruturas: {', '.join([c['nome_arq'] for c in confirmados_lista])}. Recomenda-se intervenção corretiva para reavaliação de torque e integridade dos conectores." if confirmados_lista else "A inspeção termográfica foi concluída dentro dos parâmetros normais de operação, não sendo identificadas anomalias térmicas (ΔT < 15°C) nos componentes avaliados."
+        texto_conc_editado = st.text_area("Revise ou edite o texto final antes de gerar o Word:", value=texto_sugerido, height=100)
+        if st.button("🚀 2. Confirmar e Gerar Relatório Word (.docx)", type="primary", use_container_width=True):
+            with st.spinner("Gerando relatório final com planilha e termohigrômetro..."):
+                st.session_state["docx_final"] = gerar_word_final(confirmados_lista, texto_conc_editado)
+                st.session_state["confirmados_final"] = confirmados_lista
+                st.session_state["texto_conc_final"] = texto_conc_editado
+                st.success("Relatório gerado com sucesso! Vá na aba '👁️ 3. Pré-visualização e Download' ou baixe abaixo.")
+        if "docx_final" in st.session_state:
+            st.download_button("📥 Baixar Relatório Final (.docx)", data=st.session_state["docx_final"], file_name=f"Relatorio_{st.session_state['meta']['projeto'].replace(' ', '_')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
+
+with aba3:
+    if "docx_final" not in st.session_state:
+        st.info("Conclua as etapas 1 e 2 para visualizar o relatório pronto aqui.")
+    else:
+        m = st.session_state["meta"]
+        st.subheader("Resumo do Documento Gerado")
+        st.markdown(f"**Projeto:** {m['projeto']} | **Data:** {m['data_capa']} | **Local:** {m['local']} | **Geração:** {m['geracao']}")
+        st.markdown(f"**8. Considerações Finais:** {st.session_state['texto_conc_final']}")
+        if st.session_state["confirmados_final"]:
+            st.table([{"Equipamento": x["equip_plan"], "Ponto Inspecionado": x["ponto_plan"], "TMed (°C)": x["t_med"], "TRef (°C)": x["t_ref"], "ΔT (°C)": x["delta"], "Classificação": x["status"]} for x in st.session_state["confirmados_final"]])
+        if st.session_state.get("foto_th_bytes"):
+            st.image(st.session_state["foto_th_bytes"], caption=m["dados_th"], width=300)
+        st.download_button("📥 Baixar Relatório Final (.docx)", data=st.session_state["docx_final"], file_name=f"Relatorio_{m['projeto'].replace(' ', '_')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
