@@ -1,10 +1,10 @@
 import glob
-import os
-import shutil
+import io
 from copy import deepcopy
 from docx import Document
-from docx.shared import Mm, Pt
+from docx.shared import Pt
 from docx.oxml.ns import qn
+from PIL import Image
 
 arquivos_docx = glob.glob('imagens/*.docx')
 if not arquivos_docx:
@@ -12,46 +12,49 @@ if not arquivos_docx:
 
 caminho_termovisor = arquivos_docx[0]
 doc_bruto = Document(caminho_termovisor)
+doc_final = Document("Relatório padrão.docx")
 
-os.makedirs("temp_imgs", exist_ok=True)
-itens_ordenados = []
-contador_img = 0
+def transferir_imagens_do_xml(elemento_xml, doc_origem, doc_destino):
+    """Encontra qualquer imagem dentro do bloco/tabela e registra no documento final."""
+    for el in elemento_xml.iter():
+        for attr in (qn('r:embed'), qn('r:id')):
+            old_rid = el.get(attr)
+            if old_rid and old_rid in doc_origem.part.related_parts:
+                rel_part = doc_origem.part.related_parts[old_rid]
+                if 'image' in getattr(rel_part, 'content_type', ''):
+                    try:
+                        _, new_rid = doc_destino.part.get_or_add_image_part(io.BytesIO(rel_part.blob))
+                    except Exception:
+                        # Converte para PNG caso seja formato especial
+                        buf = io.BytesIO()
+                        Image.open(io.BytesIO(rel_part.blob)).save(buf, format="PNG")
+                        buf.seek(0)
+                        _, new_rid = doc_destino.part.get_or_add_image_part(buf)
+                    el.set(attr, new_rid)
 
-# Percorre o corpo do arquivo do termovisor na ordem exata (parágrafos com foto e tabelas)
+# Extrai na ordem exata todos os blocos (fotos e tabelas) do arquivo do termovisor
+blocos_xml = []
 for child in doc_bruto.element.body:
     tag = child.tag.split('}')[-1]
+    if tag == 'sectPr':
+        continue
     
-    # Se for parágrafo, verifica se contém imagem embutida (blip)
-    if tag == 'p':
-        blips = child.findall('.//' + qn('a:blip'))
-        for blip in blips:
-            rId = blip.get(qn('r:embed'))
-            if rId and rId in doc_bruto.part.related_parts:
-                part = doc_bruto.part.related_parts[rId]
-                # Ignora imagens muito pequenas (ícones/logos minúsculos)
-                if len(part.blob) > 15000:
-                    contador_img += 1
-                    ext = part.partname.split('.')[-1]
-                    img_path = os.path.join("temp_imgs", f"foto_{contador_img:03d}.{ext}")
-                    with open(img_path, "wb") as f:
-                        f.write(part.blob)
-                    itens_ordenados.append({"tipo": "imagem", "caminho": img_path})
-                    
-    # Se for tabela, guarda a cópia limpa (sem flutuação sobre o texto)
-    elif tag == 'tbl':
-        tbl_copia = deepcopy(child)
-        tblPr = tbl_copia.find(qn('w:tblPr'))
+    copia = deepcopy(child)
+    transferir_imagens_do_xml(copia, doc_bruto, doc_final)
+    
+    if tag == 'tbl':
+        # Remove posicionamento flutuante para as tabelas ficarem alinhadas uma abaixo da outra
+        tblPr = copia.find(qn('w:tblPr'))
         if tblPr is not None:
             tblpPr = tblPr.find(qn('w:tblpPr'))
             if tblpPr is not None:
                 tblPr.remove(tblpPr)
-        itens_ordenados.append({"tipo": "tabela", "xml": tbl_copia})
-
-# Remove eventuais imagens que venham antes da primeira tabela de dados (ex: logotipo no cabeçalho)
-while itens_ordenados and itens_ordenados[0]["tipo"] == "imagem" and len(itens_ordenados) > 1 and itens_ordenados[1]["tipo"] == "imagem":
-    itens_ordenados.pop(0)
-
-doc_final = Document("Relatório padrão.docx")
+        blocos_xml.append(copia)
+    elif tag == 'p':
+        tem_texto = any(t.text and t.text.strip() for t in copia.iter(qn('w:t')))
+        tem_img = any(True for _ in copia.iter(qn('a:blip'))) or any(True for _ in copia.iter(qn('v:imagedata')))
+        if tem_texto or tem_img:
+            blocos_xml.append(copia)
 
 def inserir_paragrafo_apos(elemento_xml, texto="", negrito=False):
     p_novo = doc_final.add_paragraph()
@@ -83,20 +86,11 @@ for p in todos_paragrafos:
         inserir_paragrafo_apos(p._p, "Inspeção termográfica realizada nos componentes elétricos conforme instrução operacional O&M-OPI-018-01-BR-BR, utilizando câmera termográfica.")
     elif "TERMOGRAFIA" in titulo and len(titulo) < 35:
         cursor_xml = p._p
-        for item in itens_ordenados:
-            if item["tipo"] == "imagem":
-                cursor_xml = inserir_paragrafo_apos(cursor_xml, "")
-                p_img = doc_final.add_paragraph()
-                p_img._p.getparent().remove(p_img._p)
-                cursor_xml.addnext(p_img._p)
-                p_img.add_run().add_picture(item["caminho"], width=Mm(85))
-                cursor_xml = p_img._p
-            elif item["tipo"] == "tabela":
-                cursor_xml.addnext(item["xml"])
-                cursor_xml = item["xml"]
-                cursor_xml = inserir_paragrafo_apos(cursor_xml, "")
+        for bloco in blocos_xml:
+            cursor_xml.addnext(bloco)
+            cursor_xml = bloco
+            cursor_xml = inserir_paragrafo_apos(cursor_xml, "")
     elif "CONSIDERA" in titulo and "FINAIS" in titulo:
         inserir_paragrafo_apos(p._p, "Inspeção termográfica concluída. Os registros fotográficos e respectivas tabelas de medição encontram-se detalhados na seção 7 deste relatório.")
 
 doc_final.save("Relatorio_Final.docx")
-shutil.rmtree("temp_imgs", ignore_errors=True)
