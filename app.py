@@ -48,7 +48,6 @@ def obter_logo_voltalia():
             candidatos.sort(key=lambda x: x[0])
             return candidatos[0][1]
     return None
-
 logo_bytes = obter_logo_voltalia()
 st.set_page_config(page_title="Voltalia O&M • Análise Termográfica", page_icon=io.BytesIO(logo_bytes) if logo_bytes else "⚡", layout="wide")
 
@@ -69,7 +68,6 @@ bg_css = f"""
     z-index: 0;
 }}
 """ if b64_logo else ""
-
 st.markdown(f"""
 <style>
     {bg_css}
@@ -159,7 +157,6 @@ with aba1:
         "6. Descrição da Atividade",
         value=f"Inspeção termográfica realizada no dia {fmt_barra(dt_capa_obj)}, na {projeto} – {local_insp}, conforme Instrução Operacional O&M-OPI-018-01-BR-BR."
     )
-
     st.subheader("Termohigrômetro e Arquivos")
     c_th1, c_th2 = st.columns(2)
     t_ref = c_th1.number_input("Temperatura Ambiente / Referência TRef (°C)", value=24.5, step=0.1, format="%.1f")
