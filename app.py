@@ -367,8 +367,7 @@ def gerar_word_final(confirmados, texto_conc_final):
             ins_p(doc_final, p._p, m["geracao"])
         elif "DESCRI" in tit and "ATIVIDADE" in tit:
             ins_p(doc_final, p._p, m["descricao"])
-        elif "TERMOGRAFIA" in tit and len(tit) < 35:
-                        cur = p._p
+        elif "TERMOGRAFIA" in tit and len(tit) < 35: cur = p._p
             for idx, reg in enumerate(st.session_state["registros"]):
                 if idx > 0 and m["uma_por_folha"]:
                     cur = ins_p(doc_final, cur, quebra=True)
