@@ -9,8 +9,8 @@ from google import genai
 from PIL import Image
 
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+MODELO_IA = "gemini-3.1-flash-lite"
 
-# Procura o arquivo Word exportado pelo termovisor dentro da pasta 'imagens'
 arquivos_docx = glob.glob('imagens/*.docx')
 if not arquivos_docx:
     raise FileNotFoundError("Nenhum arquivo .docx do termovisor encontrado na pasta imagens.")
@@ -18,7 +18,6 @@ if not arquivos_docx:
 caminho_termovisor = arquivos_docx[0]
 doc_bruto = Document(caminho_termovisor)
 
-# Extrai todas as imagens embutidas no arquivo do termovisor
 os.makedirs("temp_imgs", exist_ok=True)
 imagens_extraidas = []
 with zipfile.ZipFile(caminho_termovisor, 'r') as z:
@@ -29,7 +28,6 @@ with zipfile.ZipFile(caminho_termovisor, 'r') as z:
                 f.write(z.read(nome_zip))
             imagens_extraidas.append(destino)
 
-# Lê os blocos de tabelas (informações do arquivo + temperaturas P1/P2/P3)
 tabelas = doc_bruto.tables
 blocos = []
 for i in range(0, len(tabelas), 2):
@@ -73,7 +71,7 @@ for b in blocos:
     
     try:
         resp = client.models.generate_content(
-            model='gemini-2.5-flash',
+            model=MODELO_IA,
             contents=[img, prompt]
         )
         diag = resp.text.strip()
@@ -89,17 +87,19 @@ for b in blocos:
         "foto": InlineImage(doc_final, b["img_path"], width=Mm(115))
     })
 
-# Gera a descrição da atividade e as considerações finais automaticamente
 prompt_conclusao = (
-    "Com base nos resultados da inspeção termográfica abaixo, escreva: "
-    "1) Um parágrafo curto para 'DESCRIÇÃO DA ATIVIDADE' e "
-    "2) Um parágrafo objetivo para 'CONSIDERAÇÕES FINAIS' destacando os pontos críticos (Urgente/Atenção) e recomendações de manutenção.\n\n"
+    "Com base nos resultados da inspeção termográfica abaixo, escreva um parágrafo objetivo "
+    "para 'CONSIDERAÇÕES FINAIS' destacando os pontos críticos (Urgente/Atenção) e recomendações de manutenção:\n\n"
     + "\n".join(resumo_geral)
 )
-resp_geral = client.models.generate_content(
-    model='gemini-2.5-flash',
-    contents=prompt_conclusao
-).text.strip()
+
+try:
+    resp_geral = client.models.generate_content(
+        model=MODELO_IA,
+        contents=prompt_conclusao
+    ).text.strip()
+except Exception as e:
+    resp_geral = "Inspeção concluída. Verificar pontos com elevação de temperatura listados na seção de Termografia."
 
 contexto = {
     "equipamento": "Equipamentos de Alta/Média Tensão (Subestação)",
