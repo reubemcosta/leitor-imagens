@@ -265,7 +265,7 @@ def reg_img(blob, doc):
         r._r.getparent().getparent().remove(r._r.getparent())
         return rid
 
-def ajustar_tamanho_imagem_e_tabela(el_xml, altura_max_emu=2592000):
+def ajustar_tamanho_imagem_e_tabela(el_xml, altura_max_emu=2340000):
     for ext_el in list(el_xml.iter(qn('wp:extent'))) + list(el_xml.iter(qn('a:ext'))):
         cx, cy = ext_el.get('cx'), ext_el.get('cy')
         if cx and cy and int(cy) > 100000:
@@ -281,6 +281,10 @@ def ajustar_tamanho_imagem_e_tabela(el_xml, altura_max_emu=2592000):
             tblPr.find(qn('w:tblW')).set(qn('w:type'), 'dxa')
         linhas = el_xml.findall(qn('w:tr'))
         for idx_l, tr in enumerate(linhas):
+            trPr = tr.find(qn('w:trPr'))
+            if trPr is not None:
+                for trH in trPr.findall(qn('w:trHeight')):
+                    trPr.remove(trH)
             for p_cel in tr.iter(qn('w:p')):
                 pPr = p_cel.find(qn('w:pPr')) or OxmlElement('w:pPr')
                 if p_cel.find(qn('w:pPr')) is None:
@@ -288,8 +292,8 @@ def ajustar_tamanho_imagem_e_tabela(el_xml, altura_max_emu=2592000):
                 sp = pPr.find(qn('w:spacing')) or OxmlElement('w:spacing')
                 if pPr.find(qn('w:spacing')) is None:
                     pPr.append(sp)
-                sp.set(qn('w:before'), '20')
-                sp.set(qn('w:after'), '20')
+                sp.set(qn('w:before'), '15')
+                sp.set(qn('w:after'), '15')
                 if idx_l < len(linhas) - 1 and pPr.find(qn('w:keepNext')) is None:
                     pPr.append(OxmlElement('w:keepNext'))
 
@@ -382,7 +386,7 @@ def gerar_word_final(confirmados, texto_conc_final):
                 for idx_el, (_, el) in enumerate(itens_gr):
                     cp = deepcopy(el)
                     transferir_imgs(cp, doc_bruto, doc_final)
-                    ajustar_tamanho_imagem_e_tabela(cp, altura_max_emu=2592000)
+                    ajustar_tamanho_imagem_e_tabela(cp, altura_max_emu=2340000)
                     cur.addnext(cp)
                     cur = ins_p(doc_final, cp, "", colar_proximo=(idx_el < len(itens_gr) - 1))
         elif "CONSIDERA" in tit and "FINAIS" in tit:
