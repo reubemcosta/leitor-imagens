@@ -270,7 +270,6 @@ def ajustar_tabela_original(tbl_xml):
             sp.set(qn('w:after'), '15')
             if idx_l < len(linhas) - 1 and pPr.find(qn('w:keepNext')) is None:
                 pPr.append(OxmlElement('w:keepNext'))
-
 def extrair_blob_da_celula(el_xml, orig):
     for sub in el_xml.iter():
         for attr in (qn('r:embed'), qn('r:id')):
