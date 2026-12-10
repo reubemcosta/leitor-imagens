@@ -369,7 +369,7 @@ def gerar_word_final(confirmados, texto_conc_final):
         elif "DESCRI" in tit and "ATIVIDADE" in tit:
             ins_p(doc_final, p._p, m["descricao"])
         elif "TERMOGRAFIA" in tit and len(tit) < 35:
-            cur = p._p
+                        cur = p._p
             for idx, reg in enumerate(st.session_state["registros"]):
                 if idx > 0 and m["uma_por_folha"]:
                     cur = ins_p(doc_final, cur, quebra=True)
@@ -377,13 +377,16 @@ def gerar_word_final(confirmados, texto_conc_final):
                 for idx_el, (_, el) in enumerate(itens_gr):
                     eh_ultimo = (idx_el == len(itens_gr) - 1)
                     blob_foto = extrair_blob_da_celula(el, doc_bruto)
-                    if blob_foto:
-                        cur = ins_foto_pura(doc_final, cur, blob_foto, altura_mm=68, colar_proximo=(not eh_ultimo))
-                    else:
-                        cp = deepcopy(el)
-                        ajustar_tabela_original(cp)
-                        cur.addnext(cp)
-                        cur = ins_p(doc_final, cp, "", colar_proximo=(not eh_ultimo))
+                    if blob_foto is not None:
+                        cur = ins_foto_pura(doc_final, cur, blob_foto, altura_mm=65, colar_proximo=(not eh_ultimo))
+                    elif el.tag.endswith('tbl'):
+                        txt_cel = "".join(t.text for t in el.iter(qn('w:t')) if t.text).strip()
+                        if txt_cel:
+                            cp = deepcopy(el)
+                            ajustar_tabela_original(cp)
+                            cur.addnext(cp)
+                            cur = ins_p(doc_final, cp, "", colar_proximo=(not eh_ultimo))
+
         elif "CONSIDERA" in tit and "FINAIS" in tit:
             cur = ins_p(doc_final, p._p, texto_conc_final)
             if confirmados:
