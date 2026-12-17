@@ -247,32 +247,6 @@ st.markdown(f"""
     <div class="badge-norma">Padrão CRP-TEM-035-01-AA-BR</div>
 </div>
 """, unsafe_allow_html=True)
-
-USUARIOS_OM = {
-    "reubem": {"senha": "voltalia2026", "nome": "Reu Bem Costa", "funcao": "Técnico de O&M"},
-    "pedro": {"senha": "pedro2026", "nome": "Pedro Lopes", "funcao": "Técnico Referencia"},
-    "vantuil": {"senha": "vantuil2026", "nome": "Vantuil Martins", "funcao": "Coordenador de O&M"},
-    "equipe": {"senha": "om2026", "nome": "Inspetor O&M", "funcao": "Técnico de O&M"}
-}
-
-if "voltalia_user" not in st.session_state:
-    st.session_state["voltalia_user"] = None
-
-if not st.session_state["voltalia_user"]:
-    c_l1, c_l2, c_l3 = st.columns(list((1, 1.2, 1)))
-    with c_l2:
-        with st.container(border=True):
-            st.subheader("Acesso Restrito — Equipe O&M")
-            u_login = st.text_input("Usuário:", placeholder="Ex: reubem").strip().lower()
-            s_login = st.text_input("Senha:", type="password")
-            if st.button("Entrar no Portal", type="primary", use_container_width=True):
-                if u_login in USUARIOS_OM and s_login == USUARIOS_OM[u_login]["senha"]:
-                    st.session_state["voltalia_user"] = USUARIOS_OM[u_login]
-                    st.rerun()
-                else:
-                    st.error("Usuário ou senha incorretos.")
-    st.stop()
-usuario_atual = st.session_state["voltalia_user"]
 base_ativos = carregar_base_ativos()
 
 aba1, aba_fotos, aba2, aba3, aba4 = st.tabs([
@@ -292,10 +266,10 @@ with aba1:
     data_capa = fmt_extenso(dt_capa_obj)
 
     c1, c2, c3 = st.columns(list((2, 2, 1.3)))
-    elab_nome = c1.text_input("Elaborado por (Nome)", value=usuario_atual["nome"])
+    elab_nome = c1.text_input("Elaborado por (Nome)", value="Reu Bem Costa")
     val_nome = c1.text_input("Validado por (Nome)", value="Pedro Lopes")
     aprov_nome = c1.text_input("Aprovado por (Nome)", value="Vantuil Martins")
-    elab_func = c2.text_input("Elaborado por (Função)", value=usuario_atual["funcao"])
+    elab_func = c2.text_input("Elaborado por (Função)", value="Técnico de O&M")
     val_func = c2.text_input("Validado por (Função)", value="Técnico Referencia")
     aprov_func = c2.text_input("Aprovado por (Função)", value="Coordenador de O&M")
     elab_data = fmt_barra(c3.date_input("Data (Elaborado)", value=dt_capa_obj, format="DD/MM/YYYY"))
