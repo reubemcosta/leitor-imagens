@@ -3,3 +3,4 @@ pillow
 numpy
 python-docx
 matplotlib
+streamlit-drawable-canvas
