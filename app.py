@@ -7,7 +7,7 @@ import base64
 from datetime import date, datetime
 from copy import deepcopy
 import numpy as np
-import matplotlib.cm as cm
+import matplotlib
 import streamlit as st
 from docx import Document
 from docx.shared import Pt, RGBColor, Mm
@@ -20,6 +20,47 @@ def fmt_extenso(d): return f"{d.day:02d} de {MESES[d.month]}, {d.year}"
 def fmt_barra(d): return d.strftime("%d/%m/%Y")
 
 ARQ_BASE_ATIVOS = "base_pontos_subestacao.json"
+
+TERMOVISORES_DB = {
+    "Guide": {
+        "Série H (Alta Performance)": list(("H6", "H4", "H3", "H2")),
+        "Série PS (Inspeção Elétrica)": list(("PS800", "PS600", "PS400")),
+        "Série C (Industrial)": list(("C640", "C400")),
+        "Série D / MobIR": list(("D384", "D192", "MobIR 2T", "MobIR Air"))
+    },
+    "FLIR": {
+        "Série T (Subestações / Avançada)": list(("T1020", "T865", "T840", "T560", "T540", "T530")),
+        "Série Exx (Manutenção Preditiva)": list(("E96", "E86", "E76", "E54")),
+        "Série Ex (Compacta)": list(("E8 XT", "E6 XT", "E5 XT", "E4")),
+        "Série Cx / TG / One": list(("C5", "TG297", "TG267", "FLIR One Pro"))
+    },
+    "FLUKE": {
+        "Série Ti / TiX (Especialista)": list(("TiX580", "TiX501", "Ti480 PRO", "Ti400+", "Ti300+")),
+        "Série TiS (Performance)": list(("TiS75+", "TiS60+", "TiS55+", "TiS20+")),
+        "Série PTi (Bolso)": list(("PTi120",))
+    },
+    "HIKMICRO": {
+        "Série SP / G (Alta Resolução)": list(("SP120", "SP60", "SP40", "G61", "G41")),
+        "Série M (Industrial)": list(("M60", "M31", "M20", "M11")),
+        "Série B / Pocket": list(("B21LS", "B20", "B10", "Pocket2", "PocketE"))
+    },
+    "Testo": {
+        "Série 880 / 890": list(("testo 890", "testo 883")),
+        "Série 860 / 870": list(("testo 872s", "testo 871s", "testo 868s", "testo 865s"))
+    },
+    "Fotric": {
+        "Série P / 340 / H": list(("P7", "P5", "P4", "348A", "346A", "H6", "H3"))
+    },
+    "InfiRay / Xinfrared": {
+        "Série M / C / P": list(("M600", "M200A", "C210", "C200+", "P2 Pro"))
+    },
+    "Seek Thermal": {
+        "Série Shot / Reveal / Compact": list(("ShotPRO", "RevealPRO", "CompactPRO"))
+    },
+    "Sonel": {
+        "Série KT": list(("KT-650", "KT-560", "KT-256", "KT-128"))
+    }
+}
 
 BASE_ATIVOS_PADRAO = {
     "RMT": list(("POLO A", "POLO B", "POLO C", "BUCHA ENTRADA", "BUCHA SAÍDA", "TANQUE PRINCIPAL")),
@@ -57,7 +98,30 @@ def classificar_temperatura(t_med, t_ref):
         return delta, "Atenção", "FFE699"
     else:
         return delta, "Aprovado", "C6EFCE"
-def processar_editor_termografico(img_bytes, paleta_nome, t_min_esc, t_max_esc, pontos_cfg, box_cfg):
+def detectar_pontos_ia(img_bytes):
+    im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    arr = np.array(im, dtype=float)
+    lum = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]) / 255.0
+    h, w = lum.shape
+    # Ignora bordas externas (10%) onde ficam textos e escalas da câmera
+    m_y, m_x = max(5, int(h * 0.12)), max(5, int(w * 0.12))
+    miolo = lum[m_y:h - m_y, m_x:w - m_x]
+    if miolo.size == 0:
+        return (0.50, 0.45), (0.35, 0.45), (0.65, 0.65)
+    # P1: Ponto mais quente (pico térmico na região útil)
+    idx_max = np.unravel_index(np.argmax(miolo), miolo.shape)
+    p1_y = round((idx_max[0] + m_y) / float(h), 2)
+    p1_x = round((idx_max[1] + m_x) / float(w), 2)
+    # P2: Segundo ponto relevante (deslocado na fase vizinha)
+    p2_x = round(min(0.85, max(0.15, p1_x - 0.18 if p1_x > 0.5 else p1_x + 0.18)), 2)
+    p2_y = p1_y
+    # P3: Referência fria no componente
+    idx_min = np.unravel_index(np.argmin(miolo), miolo.shape)
+    p3_y = round((idx_min[0] + m_y) / float(h), 2)
+    p3_x = round((idx_min[1] + m_x) / float(w), 2)
+    return (p1_x, p1_y), (p2_x, p2_y), (p3_x, p3_y)
+
+def processar_editor_termografico(img_bytes, paleta_nome, t_min_esc, t_max_esc, pontos_cfg, box_cfg, isoterma_cfg):
     im_orig = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     arr_orig = np.array(im_orig, dtype=float)
     lum = (0.299 * arr_orig[:, :, 0] + 0.587 * arr_orig[:, :, 1] + 0.114 * arr_orig[:, :, 2]) / 255.0
@@ -67,23 +131,32 @@ def processar_editor_termografico(img_bytes, paleta_nome, t_min_esc, t_max_esc, 
         "Ironbow (Ferro - FLIR/Guide)": "inferno",
         "Rainbow (Arco-íris - Fluke)": "jet",
         "White Hot (Branco Quente)": "gray",
-        "Hot Metal (Lava)": "hot"
+        "Black Hot (Preto Quente)": "gray_r",
+        "Hot Metal (Lava)": "hot",
+        "Arctic (Ártico)": "cool"
     }
+    nome_cmap = mapa_cores.get(paleta_nome, "inferno")
     if paleta_nome == "Original da Câmera":
-        im_edit = im_orig.copy()
+        arr_edit = arr_orig.astype(np.uint8).copy()
     else:
-        cmap = cm.get_cmap(mapa_cores.get(paleta_nome, "inferno"))
-        rgba = (cmap(lum) * 255).astype(np.uint8)
-        im_edit = Image.fromarray(rgba[:, :, :3])
+        cmap = matplotlib.colormaps[nome_cmap]
+        arr_edit = (cmap(lum)[:, :, :3] * 255).astype(np.uint8)
 
+    # Aplica alarme de Isoterma (destaca em vermelho vivo tudo acima do limite)
+    if isoterma_cfg and isoterma_cfg.get("ativa"):
+        lim_iso = isoterma_cfg["limite"]
+        mascara = matriz_temp >= lim_iso
+        arr_edit[mascara] = [255, 20, 20]
+
+    im_edit = Image.fromarray(arr_edit)
     h, w = lum.shape
-    largura_barra = 68
+    largura_barra = 70
     canvas = Image.new("RGB", (w + largura_barra, h), (15, 23, 42))
     canvas.paste(im_edit, (0, 0))
     draw = ImageDraw.Draw(canvas)
 
     grad = np.linspace(1.0, 0.0, max(10, h - 40)).reshape(-1, 1)
-    cmap_bar = cm.get_cmap(mapa_cores.get(paleta_nome, "inferno"))
+    cmap_bar = matplotlib.colormaps[nome_cmap]
     bar_rgb = (cmap_bar(np.repeat(grad, 18, axis=1))[:, :, :3] * 255).astype(np.uint8)
     canvas.paste(Image.fromarray(bar_rgb), (w + 10, 20))
     draw.text((w + 8, 4), f"{t_max_esc:.1f}°", fill="#FFFFFF")
@@ -104,10 +177,12 @@ def processar_editor_termografico(img_bytes, paleta_nome, t_min_esc, t_max_esc, 
             draw.rectangle((bx1, by1, bx2, by2), outline="#00E5FF", width=2)
             draw.polygon([(hx, hy - 7), (hx - 6, hy + 5), (hx + 6, hy + 5)], fill="#FF2A2A", outline="#FFFFFF")
             draw.text((bx1 + 4, max(2, by1 - 14)), f"Bx1 Max:{t_bx_max:.1f}°C Med:{t_bx_avg:.1f}°C", fill="#00E5FF")
-            leituras_finais.append(("Bx1 (Max)", t_bx_max))
+            leituras_finais.append(("Bx1", t_bx_max))
 
-    cores_pts = list(("#00FF00", "#FFFF00", "#FF3B3B"))
+    cores_pts = list(("#00FF00", "#FFFF00", "#00E5FF"))
     for idx, pt in enumerate(pontos_cfg):
+        if not pt.get("ativo", True):
+            continue
         px = int(pt["x"] * w)
         py = int(pt["y"] * h)
         x_a, x_b = max(0, px - 3), min(w, px + 4)
@@ -125,7 +200,6 @@ def processar_editor_termografico(img_bytes, paleta_nome, t_min_esc, t_max_esc, 
     out = io.BytesIO()
     canvas.save(out, format="PNG")
     return out.getvalue(), leituras_finais
-
 def auditar_laudo_tempo_real(meta, registros, confirmados):
     alertas = list()
     if not meta.get("projeto") or not meta.get("local"):
@@ -150,6 +224,7 @@ def auditar_laudo_tempo_real(meta, registros, confirmados):
         except Exception:
             pass
     return alertas
+
 def obter_logo_voltalia():
     for arq in glob.glob("*.*"):
         if any(k in arq.lower() for k in ("logo", "icone", "voltalia")) and arq.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
@@ -251,7 +326,7 @@ base_ativos = carregar_base_ativos()
 
 aba1, aba_fotos, aba2, aba3, aba4 = st.tabs([
     "📝 1. Dados & Relatório Termovisor (.docx)",
-    "📸 2. Editor Termográfico (FLIR/Guide/Fluke)",
+    "📸 2. Editor Termográfico & IA (Todas Marcas)",
     "✅ 3. Confirmar Pontos & Auditoria",
     "👁️ 4. Pré-visualização Tempo Real & Download",
     "🧠 5. Base de Ativos"
@@ -277,10 +352,14 @@ with aba1:
     aprov_data = fmt_barra(c3.date_input("Data (Aprovado)", value=dt_capa_obj, format="DD/MM/YYYY"))
 
     st.subheader("Dados da Inspeção (Tópicos 3 a 6)")
-    c_eq1, c_eq2, c_eq3 = st.columns(3)
-    marca_term = c_eq1.selectbox("3. Fabricante do Termovisor", list(("Guide", "FLIR", "FLUKE", "Outro")))
-    modelo_term = c_eq2.text_input("Modelo do Termovisor", value="H6")
-    geracao = c_eq3.text_input("5. Geração Ativa", value="88 MW Geral")
+    c_eq1, c_eq2, c_eq3, c_eq4 = st.columns(list((1.1, 1.3, 1.1, 1)))
+    marca_term = c_eq1.selectbox("3. Fabricante", list(TERMOVISORES_DB.keys()), key="m_capa")
+    linhas_disp = list(TERMOVISORES_DB[marca_term].keys())
+    linha_term = c_eq2.selectbox("Linha / Série", linhas_disp, key="l_capa")
+    modelos_disp = TERMOVISORES_DB[marca_term][linha_term] + list(("Outro (digitar)",))
+    mod_sel = c_eq3.selectbox("Modelo", modelos_disp, key="mod_capa")
+    modelo_term = c_eq3.text_input("Digite o Modelo:", value="", key="mod_txt") if mod_sel == "Outro (digitar)" else mod_sel
+    geracao = c_eq4.text_input("5. Geração Ativa", value="88 MW Geral")
 
     c_loc1, c_loc2 = st.columns(list((2, 1)))
     locais_lista = list((
@@ -305,7 +384,7 @@ with aba1:
     arquivo_termovisor = c_th2.file_uploader("Opção A: Relatório bruto (.docx) que sai pronto do Termovisor", type=list(("docx",)))
 
     st.session_state["meta"] = {
-        "projeto": projeto, "data_capa": data_capa, "equip": f"Fabricante: {marca_term}\nModelo: {modelo_term}",
+        "projeto": projeto, "data_capa": data_capa, "equip": f"Fabricante: {marca_term}\nLinha: {linha_term}\nModelo: {modelo_term}",
         "local": local_insp, "geracao": geracao, "descricao": descricao, "uma_por_folha": uma_por_folha,
         "t_ref": t_ref, "dados_th": dados_th,
         "aprov": list((list(("Elaborado por", elab_nome, elab_func, elab_data)), list(("Validado por", val_nome, val_func, val_data)), list(("Aprovado por", aprov_nome, aprov_func, aprov_data))))
@@ -393,65 +472,82 @@ if analisar_btn:
             st.session_state["registros"] = regs_docx + anteriores_fotos
             aba1.success(f"Leitura concluída! {len(regs_docx)} imagens extraídas do .docx.")
 with aba_fotos:
-    st.subheader("Editor Termográfico Integrado (FLIR • Guide • Fluke)")
-    st.write("Suba fotos térmicas da planta, aplique paletas térmicas, calibre a escala e posicione pontos (`P1`, `P2`, `P3`) ou área de inspeção (`Bx1`) em tempo real:")
+    st.subheader("Editor Termográfico Profissional (Todas as Marcas, Linhas e Modelos)")
+    st.write("Selecione o termovisor usado, suba as fotos térmicas e confira na tela onde a IA posicionou automaticamente os pontos quentes (`P1` = Pico Térmico, `P2` = Fase Adjacente, `P3` = Referência):")
 
-    c_fab1, c_fab2, c_fab3 = st.columns(3)
-    fab_foto = c_fab1.selectbox("Termovisor da Foto:", list(("Guide (H6 / MobIR)", "FLIR (Exx / T-Series)", "Fluke (TiS / Ti480)")))
-    paleta_sel = c_fab2.selectbox("Paleta Térmica:", list(("Original da Câmera", "Ironbow (Ferro - FLIR/Guide)", "Rainbow (Arco-íris - Fluke)", "White Hot (Branco Quente)", "Hot Metal (Lava)")))
-    novas_fotos = c_fab3.file_uploader("Carregar Fotos Térmicas (.jpg / .png):", type=list(("jpg", "jpeg", "png")), accept_multiple_files=True, key="up_editor")
+    c_m1, c_m2, c_m3, c_m4 = st.columns(list((1, 1.2, 1, 1.3)))
+    ed_marca = c_m1.selectbox("Fabricante:", list(TERMOVISORES_DB.keys()), key="ed_marca")
+    ed_linha = c_m2.selectbox("Linha / Série:", list(TERMOVISORES_DB[ed_marca].keys()), key="ed_linha")
+    ed_modelo = c_m3.selectbox("Modelo:", TERMOVISORES_DB[ed_marca][ed_linha], key="ed_mod")
+    paleta_sel = c_m4.selectbox("Paleta Térmica:", list(("Original da Câmera", "Ironbow (Ferro - FLIR/Guide)", "Rainbow (Arco-íris - Fluke)", "White Hot (Branco Quente)", "Black Hot (Preto Quente)", "Hot Metal (Lava)", "Arctic (Ártico)")))
+
+    novas_fotos = st.file_uploader("Carregar Fotos Térmicas (.jpg / .png):", type=list(("jpg", "jpeg", "png")), accept_multiple_files=True, key="up_editor")
 
     if novas_fotos:
         for f_idx, f_up in enumerate(novas_fotos):
             with st.container(border=True):
-                c_ed_esq, c_ed_dir = st.columns(list((1.25, 1)))
                 b_orig = f_up.getvalue()
+                (ia_x1, ia_y1), (ia_x2, ia_y2), (ia_x3, ia_y3) = detectar_pontos_ia(b_orig)
+                ia_coords = list(((ia_x1, ia_y1), (ia_x2, ia_y2), (ia_x3, ia_y3)))
 
+                c_ed_esq, c_ed_dir = st.columns(list((1.25, 1)))
                 with c_ed_esq:
-                    st.markdown(f"### Editando: `{f_up.name}` ({fab_foto.split()[0]})")
+                    st.markdown(f"### `{f_up.name}` — {ed_marca} {ed_modelo}")
                     ce1, ce2 = st.columns(2)
                     eq_foto = ce1.selectbox("Ativo da Subestação:", list(base_ativos.keys()), key=f"ed_eq_{f_idx}")
                     pts_sug = base_ativos.get(eq_foto, list(("POLO B",)))
                     pt_nome_foto = ce2.selectbox("Componente Principal:", pts_sug, key=f"ed_pt_{f_idx}")
 
-                    sc1, sc2 = st.columns(2)
-                    t_min_bar = sc1.number_input("Escala Mín. da Foto (°C):", value=float(t_ref), step=0.5, key=f"sc_min_{f_idx}")
-                    t_max_bar = sc2.number_input("Escala Máx. da Foto (°C):", value=float(t_ref + 40.0), step=0.5, key=f"sc_max_{f_idx}")
+                    sc1, sc2, sc3 = st.columns(3)
+                    t_min_bar = sc1.number_input("Escala Mín. (°C):", value=float(t_ref), step=0.5, key=f"sc_min_{f_idx}")
+                    t_max_bar = sc2.number_input("Escala Máx. (°C):", value=float(t_ref + 45.0), step=0.5, key=f"sc_max_{f_idx}")
+                    emiss_ed = sc3.number_input("Emissividade (ε):", value=0.98, min_value=0.10, max_value=1.00, step=0.01, key=f"em_{f_idx}")
 
-                    usar_box = st.checkbox("Ativar Caixa de Área Térmica (Bx1 - detecta ponto mais quente na área)", value=True, key=f"bx_on_{f_idx}")
+                    f_opt1, f_opt2 = st.columns(2)
+                    usar_box = f_opt1.checkbox("Caixa de Área (Bx1 - Max/Med)", value=True, key=f"bx_on_{f_idx}")
+                    usar_iso = f_opt2.checkbox("Alarme Isoterma (Destacar > °C)", value=False, key=f"iso_on_{f_idx}")
+
                     box_cfg = {"ativa": False}
                     if usar_box:
                         bx_c1, bx_c2, bx_c3, bx_c4 = st.columns(4)
                         box_cfg = {
                             "ativa": True,
-                            "x1": bx_c1.slider("Bx X1%", 0, 100, 25, key=f"bx1_{f_idx}") / 100.0,
-                            "y1": bx_c2.slider("Bx Y1%", 0, 100, 20, key=f"by1_{f_idx}") / 100.0,
-                            "x2": bx_c3.slider("Bx X2%", 0, 100, 75, key=f"bx2_{f_idx}") / 100.0,
-                            "y2": bx_c4.slider("Bx Y2%", 0, 100, 75, key=f"by2_{f_idx}") / 100.0
+                            "x1": bx_c1.slider("Bx X1%", 0, 100, max(5, int((ia_x1 - 0.22) * 100)), key=f"bx1_{f_idx}") / 100.0,
+                            "y1": bx_c2.slider("Bx Y1%", 0, 100, max(5, int((ia_y1 - 0.22) * 100)), key=f"by1_{f_idx}") / 100.0,
+                            "x2": bx_c3.slider("Bx X2%", 0, 100, min(95, int((ia_x1 + 0.22) * 100)), key=f"bx2_{f_idx}") / 100.0,
+                            "y2": bx_c4.slider("Bx Y2%", 0, 100, min(95, int((ia_y1 + 0.22) * 100)), key=f"by2_{f_idx}") / 100.0
                         }
 
-                    pontos_cfg = list()
-                    for p_i in range(3):
-                        with st.expander(f"Configurar Ponto P{p_i + 1}", expanded=(p_i < 2)):
-                            pc1, pc2, pc3, pc4 = st.columns(list((1, 1, 1.1, 1.2)))
-                            px_val = pc1.slider("X%", 0, 100, 35 + p_i * 15, key=f"px_{f_idx}_{p_i}") / 100.0
-                            py_val = pc2.slider("Y%", 0, 100, 45, key=f"py_{f_idx}_{p_i}") / 100.0
-                            man_on = pc3.checkbox("Digitar °C", value=False, key=f"mn_{f_idx}_{p_i}")
-                            man_t = pc4.number_input("Temp °C", value=float(t_ref + 10.0), step=0.1, key=f"mt_{f_idx}_{p_i}", disabled=(not man_on))
-                            pontos_cfg.append({"cod": f"P{p_i + 1}", "x": px_val, "y": py_val, "usar_manual": man_on, "temp_manual": man_t})
+                    iso_cfg = {"ativa": False}
+                    if usar_iso:
+                        lim_iso_val = st.slider("Destacar pixels acima de (°C):", int(t_min_bar), int(t_max_bar), int(t_ref + 15), key=f"iso_v_{f_idx}")
+                        iso_cfg = {"ativa": True, "limite": float(lim_iso_val)}
 
-                img_editada_bytes, leituras = processar_editor_termografico(b_orig, paleta_sel, t_min_bar, t_max_bar, pontos_cfg, box_cfg)
+                    pontos_cfg = list()
+                    rotulos_pts = list(("P1 (Ponto Quente IA)", "P2 (Fase Adjacente IA)", "P3 (Referência Fria IA)"))
+                    for p_i in range(3):
+                        def_x, def_y = ia_coords[p_i]
+                        with st.expander(f"Ajustar {rotulos_pts[p_i]}", expanded=(p_i == 0)):
+                            pc0, pc1, pc2, pc3, pc4 = st.columns(list((0.7, 1, 1, 1, 1.1)))
+                            p_ativo = pc0.checkbox("Ativo", value=(p_i < 2), key=f"pa_{f_idx}_{p_i}")
+                            px_val = pc1.slider("X%", 0, 100, int(def_x * 100), key=f"px_{f_idx}_{p_i}") / 100.0
+                            py_val = pc2.slider("Y%", 0, 100, int(def_y * 100), key=f"py_{f_idx}_{p_i}") / 100.0
+                            man_on = pc3.checkbox("Manual", value=False, key=f"mn_{f_idx}_{p_i}")
+                            man_t = pc4.number_input("°C", value=float(t_ref + 15.0), step=0.1, key=f"mt_{f_idx}_{p_i}", disabled=(not man_on))
+                            pontos_cfg.append({"cod": f"P{p_i + 1}", "ativo": p_ativo, "x": px_val, "y": py_val, "usar_manual": man_on, "temp_manual": man_t})
+
+                img_editada_bytes, leituras = processar_editor_termografico(b_orig, paleta_sel, t_min_bar, t_max_bar, pontos_cfg, box_cfg, iso_cfg)
                 p_max_cod, t_max_f = max(leituras, key=lambda x: x[1]) if leituras else ("P1", t_ref)
                 delta_f, status_f, cor_f = classificar_temperatura(t_max_f, t_ref)
 
                 with c_ed_dir:
-                    st.image(img_editada_bytes, caption=f"Termograma Editado — Máx: {t_max_f:.1f}°C ({p_max_cod}) | ΔT: {delta_f:.1f}°C", use_container_width=True)
-                    st.info(f"**Diagnóstico:** {status_f} | **TMed:** {t_max_f:.1f}°C | **ΔT:** {delta_f:.1f}°C")
-                    if st.button(f"➕ Incluir '{f_up.name}' Editada no Relatório", key=f"add_ed_{f_idx}", type="primary", use_container_width=True):
+                    st.image(img_editada_bytes, caption=f"Conferência Visual IA — {ed_marca} {ed_modelo} | Máx: {t_max_f:.1f}°C ({p_max_cod})", use_container_width=True)
+                    st.info(f"**Pontos Detectados:** {', '.join(list((f'{k}: {v:.1f}°C' for k, v in leituras)))} | **ΔT:** {delta_f:.1f}°C (**{status_f}**)")
+                    if st.button(f"➕ Confirmar Pontos e Incluir '{f_up.name}' no Relatório", key=f"add_ed_{f_idx}", type="primary", use_container_width=True):
                         reg_novo = {
                             "id": f"ed_{f_up.name}_{f_idx}",
                             "origem": "foto_direta",
-                            "nome_arq": f_up.name,
+                            "nome_arq": f"{f_up.name} ({ed_marca} {ed_modelo})",
                             "temps": leituras,
                             "ponto_max": p_max_cod,
                             "t_med": t_max_f,
@@ -467,7 +563,7 @@ with aba_fotos:
                         lista_atual = list((r for r in st.session_state.get("registros", list()) if r["id"] != reg_novo["id"]))
                         lista_atual.append(reg_novo)
                         st.session_state["registros"] = lista_atual
-                        st.success(f"Imagem editada '{f_up.name}' enviada para o relatório em tempo real!")
+                        st.success(f"Imagem '{f_up.name}' validada e incluída no relatório em tempo real!")
 def ajustar_tabela_original(tbl_xml):
     tblPr = tbl_xml.find(qn('w:tblPr'))
     if tblPr is not None and tblPr.find(qn('w:tblW')) is not None:
