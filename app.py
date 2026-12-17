@@ -22,18 +22,37 @@ ARQ_BASE_ATIVOS = "base_pontos_subestacao.json"
 TERMOVISORES_DB = {
     "Guide": {
         "Série H": list(("H6", "H4", "H3", "H2")),
-        "Série PS / C / D": list(("PS800", "PS600", "PS400", "C640", "D384", "MobIR 2T"))
+        "Série PS / C / D / MobIR": list(("PS800", "PS600", "PS400", "C640", "C400", "D384", "MobIR 2T"))
     },
     "FLIR": {
         "Série T (Subestações)": list(("T1020", "T865", "T840", "T560", "T540", "T530")),
-        "Série Exx / Ex / Cx": list(("E96", "E86", "E76", "E54", "E8 XT", "E6 XT", "C5"))
+        "Série Exx (Preditiva)": list(("E96", "E86", "E76", "E54")),
+        "Série Ex / Cx / TG": list(("E8 XT", "E6 XT", "E5 XT", "C5", "TG297"))
     },
     "FLUKE": {
         "Série TiX / Ti": list(("TiX580", "TiX501", "Ti480 PRO", "Ti400+", "Ti300+")),
         "Série TiS / PTi": list(("TiS75+", "TiS60+", "TiS55+", "TiS20+", "PTi120"))
     },
-    "HIKMICRO / Testo / Outros": {
-        "Modelos Industriais": list(("HIKMICRO SP60", "HIKMICRO M60", "testo 890", "testo 883", "testo 872s", "Fotric P7", "Sonel KT-650"))
+    "HIKMICRO": {
+        "Série SP / G / M / B": list(("SP120", "SP60", "SP40", "G61", "G41", "M60", "M31", "B21LS"))
+    },
+    "Testo": {
+        "Série 880 / 870 / 860": list(("testo 890", "testo 883", "testo 872s", "testo 871s", "testo 868s"))
+    },
+    "Fotric": {
+        "Série P / 340 / H": list(("P7", "P5", "P4", "348A", "346A", "H6", "H3"))
+    },
+    "InfiRay": {
+        "Série M / C / P": list(("M600", "M200A", "C210", "C200+", "P2 Pro"))
+    },
+    "Seek Thermal": {
+        "Série Shot / Reveal": list(("ShotPRO", "RevealPRO", "CompactPRO"))
+    },
+    "Sonel": {
+        "Série KT": list(("KT-650", "KT-560", "KT-256", "KT-128"))
+    },
+    "Outra Marca (Digitar)": {
+        "Personalizado": list(("Outro (digitar)",))
     }
 }
 
@@ -86,6 +105,8 @@ def auditar_laudo_tempo_real(meta, registros, confirmados):
             alertas.append(f"ERRO ({c['nome_arq']}): Temperatura medida ({c['t_med']:.1f}°C) fora da faixa operacional normal.")
         if not c.get("ponto_plan") or not c.get("equip_plan"):
             alertas.append(f"ERRO ({c['nome_arq']}): Falta definir o Equipamento ou o Ponto Inspecionado.")
+    if meta.get("val_term_obj") and meta["val_term_obj"] < date.today():
+        alertas.append(f"ERRO CRÍTICO: Calibração do Termovisor VENCIDA em {fmt_barra(meta['val_term_obj'])}!")
     if not meta.get("dados_th", "").strip():
         alertas.append("AVISO: Dados de calibração do Termohigrômetro estão em branco.")
     m_val = re.search(r"VAL:\s*(\d{2}/\d{2}/\d{4})", meta.get("dados_th", ""))
@@ -225,13 +246,19 @@ with aba1:
 
     st.subheader("Dados da Inspeção (Tópicos 3 a 6)")
     c_eq1, c_eq2, c_eq3, c_eq4 = st.columns(list((1.1, 1.2, 1.1, 1)))
-    marca_term = c_eq1.selectbox("3. Fabricante", list(TERMOVISORES_DB.keys()), key="m_capa")
-    linhas_disp = list(TERMOVISORES_DB[marca_term].keys())
+    marca_sel = c_eq1.selectbox("3. Fabricante", list(TERMOVISORES_DB.keys()), key="m_capa")
+    marca_term = c_eq1.text_input("Digite o Fabricante:", value="", key="m_txt") if marca_sel == "Outra Marca (Digitar)" else marca_sel
+    linhas_disp = list(TERMOVISORES_DB[marca_sel].keys())
     linha_term = c_eq2.selectbox("Linha / Série", linhas_disp, key="l_capa")
-    modelos_disp = TERMOVISORES_DB[marca_term][linha_term] + list(("Outro (digitar)",))
+    modelos_disp = TERMOVISORES_DB[marca_sel][linha_term] + (list() if "Outro (digitar)" in TERMOVISORES_DB[marca_sel][linha_term] else list(("Outro (digitar)",)))
     mod_sel = c_eq3.selectbox("Modelo", modelos_disp, key="mod_capa")
     modelo_term = c_eq3.text_input("Digite o Modelo:", value="", key="mod_txt") if mod_sel == "Outro (digitar)" else mod_sel
     geracao = c_eq4.text_input("5. Geração Ativa", value="88 MW Geral")
+
+    c_cal1, c_cal2, c_cal3 = st.columns(list((1.2, 1, 1)))
+    cert_term = c_cal1.text_input("Nº Série / Certificado Calibração (Termovisor)", value="CERT-TERM-2026")
+    dt_cal_term = c_cal2.date_input("Data de Calibração (Termovisor)", value=date(2026, 1, 8), format="DD/MM/YYYY")
+    dt_val_term = c_cal3.date_input("Validade da Calibração (Termovisor)", value=date(2027, 1, 8), format="DD/MM/YYYY")
 
     c_loc1, c_loc2 = st.columns(list((2, 1)))
     locais_lista = list((
@@ -255,10 +282,11 @@ with aba1:
     foto_th = c_th2.file_uploader("Foto do Termohigrômetro (.jpg / .png)", type=list(("jpg", "jpeg", "png")))
     arquivo_termovisor = c_th2.file_uploader("Relatório bruto (.docx) exportado do Termovisor (Guide / FLIR / Fluke)", type=list(("docx",)))
 
+    txt_equip_completo = f"Fabricante: {marca_term}\nModelo: {modelo_term}\nCertificado / Série: {cert_term}\nCalibração: {fmt_barra(dt_cal_term)} | Validade: {fmt_barra(dt_val_term)}"
     st.session_state["meta"] = {
-        "projeto": projeto, "data_capa": data_capa, "equip": f"Fabricante: {marca_term}\nModelo: {modelo_term}",
+        "projeto": projeto, "data_capa": data_capa, "equip": txt_equip_completo,
         "local": local_insp, "geracao": geracao, "descricao": descricao, "uma_por_folha": uma_por_folha,
-        "t_ref": t_ref, "dados_th": dados_th,
+        "t_ref": t_ref, "dados_th": dados_th, "val_term_obj": dt_val_term,
         "aprov": list((list(("Elaborado por", elab_nome, elab_func, elab_data)), list(("Validado por", val_nome, val_func, val_data)), list(("Aprovado por", aprov_nome, aprov_func, aprov_data))))
     }
     if foto_th:
@@ -529,7 +557,7 @@ with aba2:
         suspeitos = list((r for r in regs if r["status"] != "Aprovado"))
         st.subheader(f"Análise Térmica: {len(suspeitos)} ponto(s) acima do limite de {len(regs)} imagem(ns)")
         confirmados_lista = list()
-        lista_nomes_ativos = list(base_ativos.keys())
+        pontos_padrao = list(("POLO A", "POLO B", "POLO C", "BUCHA ENTRADA", "BUCHA SAÍDA", "TANQUE PRINCIPAL", "FASE A", "FASE B", "FASE C", "Outro (digitar)"))
 
         for r in regs:
             if r["status"] == "Aprovado":
@@ -547,17 +575,18 @@ with aba2:
                 c_t2.markdown(f"**ΔT:** `{delta_ed:.1f}°C` | **Status:** **{status_ed}**")
 
                 incluir = c_dados.checkbox(f"✅ Confirmar ponto quente em {r['nome_arq']}", value=True, key=f"chk_{r['id']}")
-                c_e1, c_e2, c_e3 = c_dados.columns(list((1.2, 1.3, 1.2)))
-                eq_sel = c_e1.selectbox("Ativo", lista_nomes_ativos, key=f"eqs_{r['id']}")
-                pts_do_ativo = base_ativos.get(eq_sel, list(("POLO B",)))
-                pt_sel = c_e2.selectbox("Ponto Sugerido", pts_do_ativo + list(("Outro (digitar)",)), key=f"pts_{r['id']}")
+                c_e1, c_e2, c_e3 = c_dados.columns(list((1.3, 1.1, 1.3)))
+                nome_ativo_limpo = os.path.splitext(r["nome_arq"])[0].strip()
+                eq_final = c_e1.text_input("Ativo (Nome do Arquivo)", value=nome_ativo_limpo, key=f"eqs_{r['id']}")
+                pt_sel = c_e2.selectbox("Polo / Fase", pontos_padrao, key=f"pts_{r['id']}")
                 val_pt_def = "" if pt_sel == "Outro (digitar)" else f"{r['ponto_max']} - {pt_sel}"
                 pt_final = c_e3.text_input("Ponto na Planilha", value=val_pt_def, key=f"pt_{r['id']}")
 
                 if incluir:
                     item_ok = r.copy()
-                    item_ok.update({"t_med": t_med_edit, "delta": delta_ed, "status": status_ed, "cor": cor_ed, "equip_plan": eq_sel, "ponto_plan": pt_final or pt_sel})
+                    item_ok.update({"t_med": t_med_edit, "delta": delta_ed, "status": status_ed, "cor": cor_ed, "equip_plan": eq_final or nome_ativo_limpo, "ponto_plan": pt_final or pt_sel})
                     confirmados_lista.append(item_ok)
+
         with st.expander("➕ Ver também fotos aprovadas (ΔT < 15°C) caso queira incluir alguma manualmente"):
             for r in regs:
                 if r["status"] == "Aprovado":
@@ -566,9 +595,9 @@ with aba2:
                         c_a1.image(r["img_bytes"], width=140)
                     if c_a2.checkbox(f"Incluir {r['nome_arq']} (TMed: {r['t_med']:.1f}°C | ΔT: {r['delta']:.1f}°C)", value=False, key=f"chk_ok_{r['id']}"):
                         item_ap = r.copy()
-                        item_ap.update({"equip_plan": "RMT", "ponto_plan": f"{r['ponto_max']} - POLO B"})
+                        nome_ap = os.path.splitext(r["nome_arq"])[0].strip()
+                        item_ap.update({"equip_plan": nome_ap, "ponto_plan": f"{r['ponto_max']} - POLO B"})
                         confirmados_lista.append(item_ap)
-
         st.subheader("Auditoria Automática em Tempo Real")
         erros_rt = auditar_laudo_tempo_real(st.session_state["meta"], regs, confirmados_lista)
         if erros_rt:
@@ -586,6 +615,7 @@ with aba2:
         st.session_state["texto_conc_final"] = texto_conc_editado
         st.session_state["docx_final"] = gerar_word_final(confirmados_lista, texto_conc_editado)
         st.download_button("📥 Baixar Relatório Final Atualizado (.docx)", data=st.session_state["docx_final"], file_name=f"Relatorio_{st.session_state['meta']['projeto'].replace(' ', '_')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", type="primary", use_container_width=True)
+
 with aba3:
     m = st.session_state["meta"]
     st.subheader("Pré-visualização em Tempo Real do Documento")
