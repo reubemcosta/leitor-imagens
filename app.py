@@ -442,7 +442,6 @@ def ins_foto_pura(doc, el_xml, blob_bytes, altura_mm=68, colar_proximo=True):
         buf.seek(0)
         run.add_picture(buf, height=Mm(altura_mm))
     return p._p
-
 def gerar_word_final(confirmados, texto_conc_final):
     m = st.session_state["meta"]
     doc_bruto = Document(io.BytesIO(st.session_state["raw_termovisor"])) if st.session_state.get("raw_termovisor") else None
@@ -557,7 +556,7 @@ with aba2:
         suspeitos = list((r for r in regs if r["status"] != "Aprovado"))
         st.subheader(f"Análise Térmica: {len(suspeitos)} ponto(s) acima do limite de {len(regs)} imagem(ns)")
         confirmados_lista = list()
-        pontos_padrao = list(("POLO A", "POLO B", "POLO C", "BUCHA ENTRADA", "BUCHA SAÍDA", "TANQUE PRINCIPAL", "FASE A", "FASE B", "FASE C", "Outro (digitar)"))
+        opcoes_polo = list(("POLO A", "POLO B", "POLO C", "Outro (digitar)"))
 
         for r in regs:
             if r["status"] == "Aprovado":
@@ -575,16 +574,15 @@ with aba2:
                 c_t2.markdown(f"**ΔT:** `{delta_ed:.1f}°C` | **Status:** **{status_ed}**")
 
                 incluir = c_dados.checkbox(f"✅ Confirmar ponto quente em {r['nome_arq']}", value=True, key=f"chk_{r['id']}")
-                c_e1, c_e2, c_e3 = c_dados.columns(list((1.3, 1.1, 1.3)))
+                c_e1, c_e2 = c_dados.columns(list((1.3, 1)))
                 nome_ativo_limpo = os.path.splitext(r["nome_arq"])[0].strip()
                 eq_final = c_e1.text_input("Ativo (Nome do Arquivo)", value=nome_ativo_limpo, key=f"eqs_{r['id']}")
-                pt_sel = c_e2.selectbox("Polo / Fase", pontos_padrao, key=f"pts_{r['id']}")
-                val_pt_def = "" if pt_sel == "Outro (digitar)" else f"{r['ponto_max']} - {pt_sel}"
-                pt_final = c_e3.text_input("Ponto na Planilha", value=val_pt_def, key=f"pt_{r['id']}")
+                pt_sel = c_e2.selectbox("Ponto na Planilha", opcoes_polo, key=f"pts_{r['id']}")
+                pt_final = c_e2.text_input("Digite o Ponto:", value="", key=f"pt_{r['id']}") if pt_sel == "Outro (digitar)" else pt_sel
 
                 if incluir:
                     item_ok = r.copy()
-                    item_ok.update({"t_med": t_med_edit, "delta": delta_ed, "status": status_ed, "cor": cor_ed, "equip_plan": eq_final or nome_ativo_limpo, "ponto_plan": pt_final or pt_sel})
+                    item_ok.update({"t_med": t_med_edit, "delta": delta_ed, "status": status_ed, "cor": cor_ed, "equip_plan": eq_final or nome_ativo_limpo, "ponto_plan": pt_final})
                     confirmados_lista.append(item_ok)
 
         with st.expander("➕ Ver também fotos aprovadas (ΔT < 15°C) caso queira incluir alguma manualmente"):
@@ -596,7 +594,7 @@ with aba2:
                     if c_a2.checkbox(f"Incluir {r['nome_arq']} (TMed: {r['t_med']:.1f}°C | ΔT: {r['delta']:.1f}°C)", value=False, key=f"chk_ok_{r['id']}"):
                         item_ap = r.copy()
                         nome_ap = os.path.splitext(r["nome_arq"])[0].strip()
-                        item_ap.update({"equip_plan": nome_ap, "ponto_plan": f"{r['ponto_max']} - POLO B"})
+                        item_ap.update({"equip_plan": nome_ap, "ponto_plan": "POLO A"})
                         confirmados_lista.append(item_ap)
         st.subheader("Auditoria Automática em Tempo Real")
         erros_rt = auditar_laudo_tempo_real(st.session_state["meta"], regs, confirmados_lista)
