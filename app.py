@@ -3,6 +3,7 @@ import os
 import re
 import glob
 import base64
+import zipfile
 from datetime import date, datetime
 from copy import deepcopy
 import streamlit as st
@@ -10,7 +11,7 @@ from docx import Document
 from docx.shared import Pt, RGBColor, Mm
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn, nsdecls
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 MESES = list(("", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"))
 def fmt_extenso(d): return f"{d.day:02d} de {MESES[d.month]}, {d.year}"
@@ -90,6 +91,51 @@ def auditar_laudo_tempo_real(meta, registros, confirmados):
         except Exception:
             pass
     return alertas
+def gerar_ficha_campo_png(item, meta):
+    im_ir = Image.open(io.BytesIO(item["img_bytes"])).convert("RGB")
+    w_ir, h_ir = im_ir.size
+    escala = max(1.0, 760.0 / float(w_ir))
+    nw, nh = int(w_ir * escala), int(h_ir * escala)
+    im_ir = im_ir.resize((nw, nh), Image.Resampling.LANCZOS)
+
+    pad = 24
+    topo_h = 128
+    rodape_h = 118
+    cw = nw + pad * 2
+    ch = topo_h + nh + rodape_h + pad
+    card = Image.new("RGB", (cw, ch), (248, 250, 252))
+    draw = ImageDraw.Draw(card)
+
+    cor_banner = {"Emergência": (220, 38, 38), "Urgência": (234, 88, 12), "Atenção": (202, 138, 4)}.get(item["status"], (22, 163, 74))
+    draw.rectangle((0, 0, cw, 54), fill=(0, 32, 91))
+    draw.rectangle((cw - 190, 0, cw, 54), fill=cor_banner)
+
+    try:
+        f_tit = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 20)
+        f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 16)
+        f_txt = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 15)
+    except Exception:
+        f_tit = f_sub = f_txt = ImageFont.load_default()
+
+    draw.text((pad, 16), f"INSPEÇÃO DE CAMPO — {meta.get('projeto', '')}", fill=(255, 255, 255), font=f_tit)
+    draw.text((cw - 172, 17), item["status"].upper(), fill=(255, 255, 255), font=f_sub)
+
+    draw.text((pad, 66), f"Arquivo: {item['nome_arq']}   |   Local: {meta.get('local', '')}", fill=(30, 41, 59), font=f_sub)
+    draw.text((pad, 92), f"Ativo: {item['equip_plan']}   |   Ponto Crítico: {item['ponto_plan']}", fill=(0, 51, 141), font=f_sub)
+
+    card.paste(im_ir, (pad, topo_h))
+    draw.rectangle((pad - 2, topo_h - 2, pad + nw + 2, topo_h + nh + 2), outline=cor_banner, width=3)
+
+    y_rod = topo_h + nh + 14
+    draw.rectangle((pad, y_rod, cw - pad, y_rod + 88), fill=(217, 225, 242), outline=(68, 114, 196), width=2)
+    draw.text((pad + 14, y_rod + 12), f"TMed Máxima: {item['t_med']:.1f}°C ({item['ponto_max']})   |   TRef: {item['t_ref']:.1f}°C   |   ΔT: {item['delta']:.1f}°C", fill=(15, 23, 42), font=f_sub)
+    leit_str = "  •  ".join(list((f"{p}: {v:.1f}°C" for p, v in item["temps"])))
+    draw.text((pad + 14, y_rod + 46), f"Pontos na Foto: {leit_str}", fill=(51, 65, 85), font=f_txt)
+
+    buf = io.BytesIO()
+    card.save(buf, format="PNG")
+    return buf.getvalue()
+
 def obter_logo_voltalia():
     for arq in glob.glob("*.*"):
         if any(k in arq.lower() for k in ("logo", "icone", "voltalia")) and arq.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
@@ -197,10 +243,11 @@ st.markdown(f"""
     <div class="badge-norma">Padrão CRP-TEM-035-01-AA-BR</div>
 </div>
 """, unsafe_allow_html=True)
-aba1, aba2, aba3 = st.tabs([
+aba1, aba2, aba3, aba4 = st.tabs([
     "📝 1. Dados & Relatório (.docx)",
     "✅ 2. Confirmar Pontos & Auditoria",
-    "👁️ 3. Pré-visualização Word & Download"
+    "👁️ 3. Pré-visualização Word & Download",
+    "📱 4. Pacote de Campo (Só Pontos Quentes)"
 ])
 
 with aba1:
@@ -362,7 +409,7 @@ if analisar_btn:
             st.session_state["raw_termovisor"] = raw_bytes
             st.session_state["registros"] = regs_docx
             aba1.success(f"Leitura concluída! {len(regs_docx)} imagens extraídas. Avance para a Aba 2.")
-def ajustar_tabela_original(tbl_xml):
+def ajustar_tabela_original(tbl_xml, temp_ref=None):
     tblPr = tbl_xml.find(qn('w:tblPr'))
     if tblPr is None:
         tblPr = OxmlElement('w:tblPr')
@@ -397,6 +444,18 @@ def ajustar_tabela_original(tbl_xml):
         eh_cabecalho = (idx_l == 0)
         cor_fundo = "4472C4" if eh_cabecalho else "D9E1F2"
         cor_texto = "FFFFFF" if eh_cabecalho else "1E293B"
+        linha_alerta = False
+
+        if not eh_cabecalho and temp_ref is not None:
+            cels_txt = list(("".join(t.text for t in c.iter(qn('w:t')) if t.text).strip() for c in tr.findall(qn('w:tc'))))
+            if len(cels_txt) >= 2 and re.match(r'^(P|Sp|Spot|Bx)\s*\d+$', cels_txt[0], re.I):
+                m_t = re.search(r'([-+]?\d+[.,]\d+|\d+)', cels_txt[1])
+                if m_t:
+                    val_p = float(m_t.group(1).replace(',', '.'))
+                    _, st_p, cor_p = classificar_temperatura(val_p, temp_ref)
+                    if st_p != "Aprovado":
+                        cor_fundo = cor_p
+                        linha_alerta = True
 
         for tc in tr.findall(qn('w:tc')):
             tcPr = tc.find(qn('w:tcPr'))
@@ -429,7 +488,7 @@ def ajustar_tabela_original(tbl_xml):
                     c_el = OxmlElement('w:color')
                     rPr.append(c_el)
                 c_el.set(qn('w:val'), cor_texto)
-                if eh_cabecalho and rPr.find(qn('w:b')) is None:
+                if (eh_cabecalho or linha_alerta) and rPr.find(qn('w:b')) is None:
                     rPr.append(OxmlElement('w:b'))
 
 def extrair_blob_da_celula(el_xml, orig):
@@ -542,10 +601,11 @@ def gerar_word_final(confirmados, texto_conc_final):
                         txt_cel = "".join(t.text for t in el.iter(qn('w:t')) if t.text).strip()
                         if txt_cel:
                             cp = deepcopy(el)
-                            ajustar_tabela_original(cp)
+                            ajustar_tabela_original(cp, temp_ref=m["t_ref"])
                             cur.addnext(cp)
                             cur = ins_p(doc_final, cp, "", colar_proximo=(not eh_ultimo))
         elif "CONSIDERA" in tit and "FINAIS" in tit:
+            p.paragraph_format.page_break_before = True
             cur = ins_p(doc_final, p._p, texto_conc_final)
             if confirmados:
                 cur = ins_p(doc_final, cur, "")
@@ -697,10 +757,44 @@ with aba3:
             if reg.get("info_obj_rows"):
                 st.table(reg["info_obj_rows"])
 
-    st.markdown('<div class="word-page"><div class="word-sec-title">8. CONSIDERAÇÕES FINAIS</div>', unsafe_allow_html=True)
+    st.markdown('<div class="word-page"><div class="word-sec-title">8. CONSIDERAÇÕES FINAIS (Folha Individual Final)</div>', unsafe_allow_html=True)
     st.write(st.session_state.get("texto_conc_final", ""))
     if st.session_state.get("confirmados_final"):
         st.table(list(({"Equipamento": x["equip_plan"], "Ponto Inspecionado": x["ponto_plan"], "TMed (°C)": x["t_med"], "TRef (°C)": x["t_ref"], "ΔT (°C)": x["delta"], "Classificação": x["status"]} for x in st.session_state["confirmados_final"])))
     st.markdown(f"<p style='white-space:pre-line; font-weight:700; font-size:0.92rem;'>{m['dados_th']}</p></div>", unsafe_allow_html=True)
     if st.session_state.get("foto_th_bytes"):
         st.image(st.session_state["foto_th_bytes"], caption="Foto do Termohigrômetro (incluída ao final do Word)", width=260)
+
+with aba4:
+    st.subheader("Pacote de Campo — Somente Pontos Quentes (Pronto para Celular & Impressão)")
+    confs_campo = st.session_state.get("confirmados_final", list())
+    if not confs_campo:
+        st.info("Nenhum ponto quente confirmado ainda. Confirme os pontos na Aba 2 para gerar as fichas de campo.")
+    else:
+        st.write(f"**{len(confs_campo)} equipamento(s) com anomalia térmica** prontos para enviar no WhatsApp da equipe ou imprimir:")
+        zip_buf = io.BytesIO()
+        fichas_geradas = list()
+        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for idx_c, item_c in enumerate(confs_campo):
+                if item_c.get("img_bytes"):
+                    png_ficha = gerar_ficha_campo_png(item_c, st.session_state["meta"])
+                    nome_limpo_c = re.sub(r'[^\w\-]', '_', item_c["equip_plan"])
+                    nome_png = f"{idx_c + 1:02d}_{nome_limpo_c}_{item_c['status']}.png"
+                    zf.writestr(nome_png, png_ficha)
+                    fichas_geradas.append((nome_png, png_ficha, item_c))
+
+        st.download_button(
+            "📦 Baixar Todas as Imagens de Campo (.ZIP para Celular)",
+            data=zip_buf.getvalue(),
+            file_name=f"Campo_Pontos_Quentes_{st.session_state['meta']['projeto'].replace(' ', '_')}.zip",
+            mime="application/zip",
+            type="primary",
+            use_container_width=True
+        )
+
+        for nome_png, png_bytes, it_c in fichas_geradas:
+            with st.container(border=True):
+                c_f1, c_f2 = st.columns(list((1.6, 1)))
+                c_f1.image(png_bytes, use_container_width=True)
+                c_f2.markdown(f"**Ativo:** `{it_c['equip_plan']}`  \n**Ponto:** `{it_c['ponto_plan']}`  \n**Severidade:** **{it_c['status']}**  \n**TMed:** `{it_c['t_med']:.1f}°C` | **ΔT:** `{it_c['delta']:.1f}°C`")
+                c_f2.download_button(f"📲 Baixar Imagem ({nome_png})", data=png_bytes, file_name=nome_png, mime="image/png", key=f"dl_f_{nome_png}", use_container_width=True)
