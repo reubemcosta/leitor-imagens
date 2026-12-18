@@ -2,7 +2,6 @@ import io
 import os
 import re
 import glob
-import json
 import base64
 from datetime import date, datetime
 from copy import deepcopy
@@ -16,8 +15,6 @@ from PIL import Image
 MESES = list(("", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"))
 def fmt_extenso(d): return f"{d.day:02d} de {MESES[d.month]}, {d.year}"
 def fmt_barra(d): return d.strftime("%d/%m/%Y")
-
-ARQ_BASE_ATIVOS = "base_pontos_subestacao.json"
 
 TERMOVISORES_DB = {
     "Guide": {
@@ -56,32 +53,6 @@ TERMOVISORES_DB = {
     }
 }
 
-BASE_ATIVOS_PADRAO = {
-    "RMT": list(("POLO A", "POLO B", "POLO C", "BUCHA ENTRADA", "BUCHA SAÍDA", "TANQUE PRINCIPAL")),
-    "Disjuntor": list(("POLO A - SUPERIOR", "POLO A - INFERIOR", "POLO B - SUPERIOR", "POLO B - INFERIOR", "POLO C - SUPERIOR", "POLO C - INFERIOR")),
-    "Chave Seccionadora": list(("FASE A", "FASE B", "FASE C", "MANDÍBULA / FACA", "ARTICULAÇÃO")),
-    "TC": list(("FASE A - P1", "FASE A - P2", "FASE B - P1", "FASE B - P2", "FASE C - P1", "FASE C - P2")),
-    "TP": list(("FASE A", "FASE B", "FASE C", "TOPO DA BUCHA")),
-    "Para-raios": list(("FASE A", "FASE B", "FASE C", "BASE / CONTADOR")),
-    "Transformador": list(("BUCHA AT H1", "BUCHA AT H2", "BUCHA AT H3", "BUCHA BT X1/X2/X3", "COMUTADOR (OLTC)", "RADIADORES"))
-}
-
-def carregar_base_ativos():
-    if os.path.exists(ARQ_BASE_ATIVOS):
-        try:
-            with open(ARQ_BASE_ATIVOS, "r", encoding="utf-8") as f:
-                salvo = json.load(f)
-                base = BASE_ATIVOS_PADRAO.copy()
-                base.update(salvo)
-                return base
-        except Exception:
-            pass
-    return BASE_ATIVOS_PADRAO.copy()
-
-def salvar_base_ativos(base):
-    with open(ARQ_BASE_ATIVOS, "w", encoding="utf-8") as f:
-        json.dump(base, f, ensure_ascii=False, indent=2)
-
 def classificar_temperatura(t_med, t_ref):
     delta = round(t_med - t_ref, 1)
     if t_med > 120.0:
@@ -92,6 +63,7 @@ def classificar_temperatura(t_med, t_ref):
         return delta, "Atenção", "FFE699"
     else:
         return delta, "Aprovado", "C6EFCE"
+
 def auditar_laudo_tempo_real(meta, registros, confirmados):
     alertas = list()
     if not meta.get("projeto") or not meta.get("local"):
@@ -118,7 +90,6 @@ def auditar_laudo_tempo_real(meta, registros, confirmados):
         except Exception:
             pass
     return alertas
-
 def obter_logo_voltalia():
     for arq in glob.glob("*.*"):
         if any(k in arq.lower() for k in ("logo", "icone", "voltalia")) and arq.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
@@ -199,6 +170,16 @@ st.markdown(f"""
         background: linear-gradient(90deg, #00A9E0 0%, #84BD00 100%);
         color: #00205B;
     }}
+    .word-page {{
+        background: #FFFFFF;
+        padding: 28px 34px;
+        border-radius: 8px;
+        border: 1px solid #CBD5E1;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+        margin-bottom: 18px;
+        color: #1E293B;
+    }}
+    .word-sec-title {{ color: #00205B; font-weight: 700; font-size: 1.05rem; border-bottom: 2px solid #4472C4; padding-bottom: 4px; margin-top: 14px; margin-bottom: 8px; }}
     h3 {{ color: #00205B !important; border-left: 4px solid #84BD00; padding-left: 10px; }}
 </style>
 """, unsafe_allow_html=True)
@@ -216,13 +197,10 @@ st.markdown(f"""
     <div class="badge-norma">Padrão CRP-TEM-035-01-AA-BR</div>
 </div>
 """, unsafe_allow_html=True)
-base_ativos = carregar_base_ativos()
-
-aba1, aba2, aba3, aba4 = st.tabs([
+aba1, aba2, aba3 = st.tabs([
     "📝 1. Dados & Relatório (.docx)",
     "✅ 2. Confirmar Pontos & Auditoria",
-    "👁️ 3. Pré-visualização & Download",
-    "🧠 4. Base de Ativos"
+    "👁️ 3. Pré-visualização Word & Download"
 ])
 
 with aba1:
@@ -280,6 +258,13 @@ with aba1:
     t_ref = c_th1.number_input("Temperatura Ambiente / Referência TRef (°C)", value=24.5, step=0.1, format="%.1f")
     dados_th = c_th1.text_area("Dados do Termohigrômetro (Considerações Finais)", value="TERMOHIGROMETRO\nCAL: 08/01/2026\nVAL: 08/01/2027\nCOD: TH 4 04\nCERT: LT-037.26", height=115)
     foto_th = c_th2.file_uploader("Foto do Termohigrômetro (.jpg / .png)", type=list(("jpg", "jpeg", "png")))
+    if foto_th is not None:
+        buf_th = io.BytesIO()
+        Image.open(foto_th).convert("RGB").save(buf_th, format="PNG")
+        st.session_state["foto_th_bytes"] = buf_th.getvalue()
+    if st.session_state.get("foto_th_bytes"):
+        c_th2.image(st.session_state["foto_th_bytes"], caption="Foto do Termohigrômetro carregada", width=180)
+
     arquivo_termovisor = c_th2.file_uploader("Relatório bruto (.docx) exportado do Termovisor (Guide / FLIR / Fluke)", type=list(("docx",)))
 
     txt_equip_completo = f"Fabricante: {marca_term}\nModelo: {modelo_term}\nCertificado / Série: {cert_term}\nCalibração: {fmt_barra(dt_cal_term)} | Validade: {fmt_barra(dt_val_term)}"
@@ -289,8 +274,6 @@ with aba1:
         "t_ref": t_ref, "dados_th": dados_th, "val_term_obj": dt_val_term,
         "aprov": list((list(("Elaborado por", elab_nome, elab_func, elab_data)), list(("Validado por", val_nome, val_func, val_data)), list(("Aprovado por", aprov_nome, aprov_func, aprov_data))))
     }
-    if foto_th:
-        st.session_state["foto_th_bytes"] = foto_th.getvalue()
 
     analisar_btn = st.button("🔍 Ler Relatório .docx do Termovisor", type="primary", use_container_width=True)
 def extrair_blocos_termovisor(bytes_docx, temp_ref):
@@ -330,6 +313,8 @@ def extrair_blocos_termovisor(bytes_docx, temp_ref):
         nome_arq = f"Registro_{idx+1}"
         temps = list()
         img_bytes = None
+        info_arq_rows = list()
+        info_obj_rows = list()
         for tp, el in gr:
             if not img_bytes:
                 for sub in el.iter():
@@ -340,8 +325,14 @@ def extrair_blocos_termovisor(bytes_docx, temp_ref):
                             img_bytes = part.blob
                             break
             if tp == "tbl":
+                txt_tb = "".join(t.text for t in el.iter(qn('w:t')) if t.text)
+                eh_info_arq = "Tabela de informações do arquivo" in txt_tb
                 for ln in el.findall(qn('w:tr')):
                     cels = list(("".join(t.text for t in c.iter(qn('w:t')) if t.text).strip() for c in ln.findall(qn('w:tc'))))
+                    if eh_info_arq:
+                        info_arq_rows.append(cels)
+                    else:
+                        info_obj_rows.append(cels)
                     if len(cels) >= 2 and "Nome do arquivo" in cels[0]:
                         nome_arq = cels[1]
                     if len(cels) >= 2 and re.match(r'^(P|Sp|Spot|Bx)\s*\d+$', cels[0], re.I):
@@ -357,7 +348,8 @@ def extrair_blocos_termovisor(bytes_docx, temp_ref):
         registros.append({
             "id": f"docx_{idx}", "nome_arq": nome_arq, "temps": temps, "ponto_max": ponto_max,
             "t_med": t_max, "t_ref": temp_ref, "delta": delta, "status": status,
-            "cor": cor, "img_bytes": img_bytes, "xml_grupo": gr
+            "cor": cor, "img_bytes": img_bytes, "xml_grupo": gr,
+            "info_arq_rows": info_arq_rows, "info_obj_rows": info_obj_rows
         })
     return bytes_docx, registros
 
@@ -372,15 +364,50 @@ if analisar_btn:
             aba1.success(f"Leitura concluída! {len(regs_docx)} imagens extraídas. Avance para a Aba 2.")
 def ajustar_tabela_original(tbl_xml):
     tblPr = tbl_xml.find(qn('w:tblPr'))
-    if tblPr is not None and tblPr.find(qn('w:tblW')) is not None:
-        tblPr.find(qn('w:tblW')).set(qn('w:w'), '9350')
-        tblPr.find(qn('w:tblW')).set(qn('w:type'), 'dxa')
+    if tblPr is None:
+        tblPr = OxmlElement('w:tblPr')
+        tbl_xml.insert(0, tblPr)
+    tblW = tblPr.find(qn('w:tblW'))
+    if tblW is None:
+        tblW = OxmlElement('w:tblW')
+        tblPr.append(tblW)
+    tblW.set(qn('w:w'), '9350')
+    tblW.set(qn('w:type'), 'dxa')
+
+    borders = tblPr.find(qn('w:tblBorders'))
+    if borders is not None:
+        tblPr.remove(borders)
+    tblPr.append(parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        '<w:top w:val="single" w:sz="6" w:space="0" w:color="4472C4"/>'
+        '<w:left w:val="single" w:sz="6" w:space="0" w:color="4472C4"/>'
+        '<w:bottom w:val="single" w:sz="6" w:space="0" w:color="4472C4"/>'
+        '<w:right w:val="single" w:sz="6" w:space="0" w:color="4472C4"/>'
+        '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="8EA9DB"/>'
+        '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="8EA9DB"/>'
+        '</w:tblBorders>'
+    ))
+
     linhas = tbl_xml.findall(qn('w:tr'))
     for idx_l, tr in enumerate(linhas):
         trPr = tr.find(qn('w:trPr'))
         if trPr is not None:
             for trH in trPr.findall(qn('w:trHeight')):
                 trPr.remove(trH)
+        eh_cabecalho = (idx_l == 0)
+        cor_fundo = "4472C4" if eh_cabecalho else "D9E1F2"
+        cor_texto = "FFFFFF" if eh_cabecalho else "1E293B"
+
+        for tc in tr.findall(qn('w:tc')):
+            tcPr = tc.find(qn('w:tcPr'))
+            if tcPr is None:
+                tcPr = OxmlElement('w:tcPr')
+                tc.insert(0, tcPr)
+            shd = tcPr.find(qn('w:shd'))
+            if shd is not None:
+                tcPr.remove(shd)
+            tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{cor_fundo}"/>'))
+
         for p_cel in tr.iter(qn('w:p')):
             pPr = p_cel.find(qn('w:pPr')) or OxmlElement('w:pPr')
             if p_cel.find(qn('w:pPr')) is None:
@@ -388,10 +415,22 @@ def ajustar_tabela_original(tbl_xml):
             sp = pPr.find(qn('w:spacing')) or OxmlElement('w:spacing')
             if pPr.find(qn('w:spacing')) is None:
                 pPr.append(sp)
-            sp.set(qn('w:before'), '15')
-            sp.set(qn('w:after'), '15')
+            sp.set(qn('w:before'), '25')
+            sp.set(qn('w:after'), '25')
             if idx_l < len(linhas) - 1 and pPr.find(qn('w:keepNext')) is None:
                 pPr.append(OxmlElement('w:keepNext'))
+            for r_el in p_cel.findall(qn('w:r')):
+                rPr = r_el.find(qn('w:rPr'))
+                if rPr is None:
+                    rPr = OxmlElement('w:rPr')
+                    r_el.insert(0, rPr)
+                c_el = rPr.find(qn('w:color'))
+                if c_el is None:
+                    c_el = OxmlElement('w:color')
+                    rPr.append(c_el)
+                c_el.set(qn('w:val'), cor_texto)
+                if eh_cabecalho and rPr.find(qn('w:b')) is None:
+                    rPr.append(OxmlElement('w:b'))
 
 def extrair_blob_da_celula(el_xml, orig):
     if orig is None:
@@ -434,13 +473,10 @@ def ins_foto_pura(doc, el_xml, blob_bytes, altura_mm=68, colar_proximo=True):
     if colar_proximo:
         p.paragraph_format.keep_with_next = True
     run = p.add_run()
-    try:
-        run.add_picture(io.BytesIO(blob_bytes), height=Mm(altura_mm))
-    except Exception:
-        buf = io.BytesIO()
-        Image.open(io.BytesIO(blob_bytes)).save(buf, format="PNG")
-        buf.seek(0)
-        run.add_picture(buf, height=Mm(altura_mm))
+    buf = io.BytesIO()
+    Image.open(io.BytesIO(blob_bytes)).convert("RGB").save(buf, format="PNG")
+    buf.seek(0)
+    run.add_picture(buf, height=Mm(altura_mm))
     return p._p
 def gerar_word_final(confirmados, texto_conc_final):
     m = st.session_state["meta"]
@@ -539,12 +575,10 @@ def gerar_word_final(confirmados, texto_conc_final):
                 cur.addnext(tb_res._tbl)
                 cur = ins_p(doc_final, tb_res._tbl, "")
             if m["dados_th"].strip():
-                cur = ins_p(doc_final, cur, m["dados_th"], negrito=True)
-            if st.session_state.get("foto_th_bytes"):
-                p_th = doc_final.add_paragraph()
-                p_th._p.getparent().remove(p_th._p)
-                cur.addnext(p_th._p)
-                p_th.add_run().add_picture(io.BytesIO(st.session_state["foto_th_bytes"]), width=Mm(95))
+                cur = ins_p(doc_final, cur, m["dados_th"], negrito=True, colar_proximo=True)
+            foto_th_salva = st.session_state.get("foto_th_bytes")
+            if foto_th_salva:
+                cur = ins_foto_pura(doc_final, cur, foto_th_salva, altura_mm=65, colar_proximo=False)
     buf = io.BytesIO()
     doc_final.save(buf)
     return buf.getvalue()
@@ -596,6 +630,7 @@ with aba2:
                         nome_ap = os.path.splitext(r["nome_arq"])[0].strip()
                         item_ap.update({"equip_plan": nome_ap, "ponto_plan": "POLO A"})
                         confirmados_lista.append(item_ap)
+
         st.subheader("Auditoria Automática em Tempo Real")
         erros_rt = auditar_laudo_tempo_real(st.session_state["meta"], regs, confirmados_lista)
         if erros_rt:
@@ -613,32 +648,59 @@ with aba2:
         st.session_state["texto_conc_final"] = texto_conc_editado
         st.session_state["docx_final"] = gerar_word_final(confirmados_lista, texto_conc_editado)
         st.download_button("📥 Baixar Relatório Final Atualizado (.docx)", data=st.session_state["docx_final"], file_name=f"Relatorio_{st.session_state['meta']['projeto'].replace(' ', '_')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", type="primary", use_container_width=True)
-
 with aba3:
     m = st.session_state["meta"]
-    st.subheader("Pré-visualização em Tempo Real do Documento")
+    st.subheader("Pré-visualização do Relatório Word Voltalia (Padrão CRP-TEM-035-01-AA-BR)")
     erros_prev = auditar_laudo_tempo_real(m, st.session_state.get("registros", list()), st.session_state.get("confirmados_final", list()))
     if erros_prev:
         for ep in erros_prev:
             st.error(ep)
     else:
         st.success("✅ Relatório pronto e validado sem inconsistências!")
-    st.markdown(f"**Projeto:** {m['projeto']} | **Data:** {m['data_capa']} | **Local:** {m['local']} | **Geração:** {m['geracao']}")
+
+    if "docx_final" in st.session_state:
+        st.download_button("📥 Baixar Relatório Final (.docx)", data=st.session_state["docx_final"], file_name=f"Relatorio_{m['projeto'].replace(' ', '_')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", type="primary", use_container_width=True)
+
+    st.markdown(f"""
+    <div class="word-page">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:3px solid #00205B; padding-bottom:10px; margin-bottom:14px;">
+            <div>{logo_html}</div>
+            <div style="text-align:right; font-size:0.85rem; color:#475569;"><strong>RELATÓRIO DE INSPEÇÃO TERMOGRÁFICA</strong><br>CRP-TEM-035-01-AA-BR</div>
+        </div>
+        <h2 style="text-align:center; color:#00205B; margin:12px 0;">{m['projeto']}</h2>
+        <p style="text-align:center; color:#475569; font-weight:600; margin-bottom:18px;">{m['data_capa']}</p>
+        <table style="width:100%; border-collapse:collapse; font-size:0.88rem; margin-bottom:18px;">
+            <tr style="background:#4472C4; color:white;"><th style="padding:6px; border:1px solid #8EA9DB;">Etapa</th><th style="padding:6px; border:1px solid #8EA9DB;">Nome</th><th style="padding:6px; border:1px solid #8EA9DB;">Função</th><th style="padding:6px; border:1px solid #8EA9DB;">Data</th></tr>
+            <tr style="background:#D9E1F2;"><td style="padding:6px; border:1px solid #8EA9DB;"><strong>{m['aprov'][0][0]}</strong></td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][0][1]}</td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][0][2]}</td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][0][3]}</td></tr>
+            <tr style="background:#FFFFFF;"><td style="padding:6px; border:1px solid #8EA9DB;"><strong>{m['aprov'][1][0]}</strong></td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][1][1]}</td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][1][2]}</td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][1][3]}</td></tr>
+            <tr style="background:#D9E1F2;"><td style="padding:6px; border:1px solid #8EA9DB;"><strong>{m['aprov'][2][0]}</strong></td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][2][1]}</td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][2][2]}</td><td style="padding:6px; border:1px solid #8EA9DB;">{m['aprov'][2][3]}</td></tr>
+        </table>
+        <div class="word-sec-title">3. DADOS DO EQUIPAMENTO</div>
+        <p style="white-space:pre-line; font-size:0.92rem;">{m['equip']}</p>
+        <div class="word-sec-title">4. LOCAL DA INSPEÇÃO</div>
+        <p style="font-size:0.92rem;">{m['local']}</p>
+        <div class="word-sec-title">5. GERAÇÃO ATIVA</div>
+        <p style="font-size:0.92rem;">{m['geracao']}</p>
+        <div class="word-sec-title">6. DESCRIÇÃO DA ATIVIDADE</div>
+        <p style="font-size:0.92rem;">{m['descricao']}</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    for idx_r, reg in enumerate(st.session_state.get("registros", list())):
+        with st.container(border=True):
+            st.markdown(f"**Folha de Termografia #{idx_r + 1} — `{reg['nome_arq']}`**")
+            if reg.get("info_arq_rows"):
+                st.table(reg["info_arq_rows"])
+            if reg.get("img_bytes"):
+                c_sp1, c_mid, c_sp2 = st.columns(list((1, 2, 1)))
+                c_mid.image(reg["img_bytes"], use_container_width=True)
+            if reg.get("info_obj_rows"):
+                st.table(reg["info_obj_rows"])
+
+    st.markdown('<div class="word-page"><div class="word-sec-title">8. CONSIDERAÇÕES FINAIS</div>', unsafe_allow_html=True)
+    st.write(st.session_state.get("texto_conc_final", ""))
     if st.session_state.get("confirmados_final"):
         st.table(list(({"Equipamento": x["equip_plan"], "Ponto Inspecionado": x["ponto_plan"], "TMed (°C)": x["t_med"], "TRef (°C)": x["t_ref"], "ΔT (°C)": x["delta"], "Classificação": x["status"]} for x in st.session_state["confirmados_final"])))
-    if "docx_final" in st.session_state:
-        st.download_button("📥 Baixar Relatório Final (.docx)", data=st.session_state["docx_final"], file_name=f"Relatorio_{m['projeto'].replace(' ', '_')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
-
-with aba4:
-    st.subheader("Ensinar Novos Pontos por Ativo de Subestação")
-    at_edit = st.selectbox("Equipamento:", list(base_ativos.keys()), key="at_teach")
-    pts_atuais = base_ativos[at_edit]
-    st.write("**Pontos cadastrados:**", ", ".join(pts_atuais))
-    novo_pt = st.text_input("Novo ponto técnico para este equipamento:", placeholder="Ex: CONECTOR DE ATERRAMENTO / BUCHA X0")
-    if st.button("+ Salvar Ponto na Base"):
-        if novo_pt.strip() and novo_pt.strip().upper() not in pts_atuais:
-            pts_atuais.append(novo_pt.strip().upper())
-            base_ativos[at_edit] = pts_atuais
-            salvar_base_ativos(base_ativos)
-            st.success(f"Ponto '{novo_pt.strip().upper()}' aprendido para {at_edit}!")
-            st.rerun()
+    st.markdown(f"<p style='white-space:pre-line; font-weight:700; font-size:0.92rem;'>{m['dados_th']}</p></div>", unsafe_allow_html=True)
+    if st.session_state.get("foto_th_bytes"):
+        st.image(st.session_state["foto_th_bytes"], caption="Foto do Termohigrômetro (incluída ao final do Word)", width=260)
